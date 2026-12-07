@@ -1,0 +1,60 @@
+name: macOS
+
+on:
+  push:
+    branches: [macos-plugin]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-14
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 1G
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Ferramentas
+        run: |
+          brew install ninja ccache || true
+          cmake --version
+          clang --version
+
+      - name: Cache do ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-macos14-${{ github.sha }}
+          restore-keys: ccache-macos14-
+
+      - name: Patches dos submódulos
+        run: bash scripts/bootstrap-macos.sh
+
+      - name: Configurar
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DSCEMU_BUILD_PLUGIN=OFF
+
+      - name: Compilar
+        run: cmake --build build --parallel
+
+      - name: Testar scemu-cli (sem ROMs)
+        run: |
+          ./build/scemu-cli || true
+          file build/scemu-cli
+          otool -L build/scemu-cli
+
+      - name: ccache
+        if: always()
+        run: ccache -s || true

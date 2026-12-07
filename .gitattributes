@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.bat eol=crlf
+*.png binary
+*.ttf binary
+*.otf binary
+*.patch -text
