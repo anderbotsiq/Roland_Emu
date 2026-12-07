@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 1G
@@ -32,8 +32,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .ccache
-          key: ccache-macos14-${{ github.sha }}
-          restore-keys: ccache-macos14-
+          key: ccache-macos15-${{ github.sha }}
+          restore-keys: ccache-macos15-
 
       - name: Patches dos submódulos
         run: bash scripts/bootstrap-macos.sh
