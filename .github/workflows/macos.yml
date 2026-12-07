@@ -47,7 +47,7 @@ jobs:
           -DSCEMU_BUILD_PLUGIN=OFF
 
       - name: Compilar
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel -- -k 0
 
       - name: Testar scemu-cli (sem ROMs)
         run: |
