@@ -165,7 +165,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist/*.zip --title "Roland_Emu ${GITHUB_REF_NAME}" \
+          # v0.x e tags com hífen (v1.0.0-beta1) são versões de teste: pre-release
+          pre=""
+          case "${GITHUB_REF_NAME}" in v0.*|*-*) pre="--prerelease" ;; esac
+          gh release create "${GITHUB_REF_NAME}" dist/*.zip --title "Roland_Emu ${GITHUB_REF_NAME}" $pre \
             --notes "Plugins XV-3080, XV-5080 e Fantom FA-76 (CLAP, VST3, AU) para macOS. Veja LEIA-ME.md dentro do zip. Sem ROMs." \
             || gh release upload "${GITHUB_REF_NAME}" dist/*.zip --clobber
 
