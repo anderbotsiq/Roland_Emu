@@ -11,12 +11,16 @@ concurrency:
   group: macos-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-15
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 1G
+      CCACHE_MAXSIZE: 2G
+      ARCHS: ${{ vars.SCEMU_ARCHS || 'arm64' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -32,8 +36,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .ccache
-          key: ccache-macos15-${{ github.sha }}
-          restore-keys: ccache-macos15-
+          key: macos15-${{ env.ARCHS }}-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            macos15-${{ env.ARCHS }}-${{ hashFiles('CMakeLists.txt') }}-
+            macos15-${{ env.ARCHS }}-
 
       - name: Patches dos submódulos
         run: bash scripts/bootstrap-macos.sh
@@ -44,26 +50,42 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DCMAKE_OBJC_COMPILER_LAUNCHER=ccache
+          -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache
+          "-DCMAKE_OSX_ARCHITECTURES=${ARCHS}"
 
       - name: Compilar
         run: cmake --build build --parallel -- -k 0
 
       - name: Testar scemu-cli (sem ROMs)
         run: |
-          ./build/scemu-cli || true
-          file build/scemu-cli
+          ./build/scemu-cli 2>&1 | head -3 || true
+          lipo -info build/scemu-cli
           otool -L build/scemu-cli
 
       - name: Empacotar
         run: |
-          mkdir -p dist
-          cp -R build/scgui.app dist/
-          cp build/scemu-cli dist/
-          mkdir -p dist/CLAP
-          cp -R build/*.clap dist/CLAP/
-          for b in dist/*.app dist/scemu-cli dist/CLAP/*.clap; do codesign --force --deep --sign - "$b"; done
-          for b in dist/CLAP/*.clap; do echo "== $b"; plutil -p "$b/Contents/Info.plist"; nm -gU "$b"/Contents/MacOS/*; done
-          ls -la dist
+          set -x
+          D=dist/Roland_Emu
+          mkdir -p "$D/CLAP" "$D/VST3" "$D/Components" "$D/Apps"
+          cp -R build/plugins/*.clap "$D/CLAP/"
+          cp -R build/plugins/*.vst3 "$D/VST3/" || true
+          cp -R build/plugins/*.component "$D/Components/" || true
+          cp -R build/scgui.app "$D/Apps/"
+          cp build/scemu-cli "$D/Apps/"
+          cp scripts/install-macos.sh "$D/" || true
+          cp docs/macos.md "$D/LEIA-ME.md" || true
+          cp LICENSE "$D/LICENSE.txt"
+          find "$D" -name "*.clap" -o -name "*.vst3" -o -name "*.component" -o -name "*.app" | while read -r b; do
+            codesign --force --deep --sign - "$b"
+          done
+          codesign --force --sign - "$D/Apps/scemu-cli"
+          for b in "$D"/CLAP/*.clap "$D"/VST3/*.vst3 "$D"/Components/*.component; do
+            echo "== $b"
+            plutil -p "$b/Contents/Info.plist" | grep -E "Identifier|Executable|type|subtype|manufacturer|name|version" || true
+            lipo -info "$b"/Contents/MacOS/* || true
+          done
+          find dist -maxdepth 3 | sort
 
       - name: "clap-validator (sem ROMs, o plugin carrega mudo)"
         env:
@@ -71,30 +93,71 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/clap-validator"
           gh release download -R free-audio/clap-validator -p '*macos-universal.zip' -D "$RUNNER_TEMP/clap-validator"
-          (cd "$RUNNER_TEMP/clap-validator" && unzip -o -q *.zip && for t in *.tar.gz; do tar xzf "$t"; done && ls -R)
+          (cd "$RUNNER_TEMP/clap-validator" && unzip -o -q *.zip && for t in *.tar.gz; do tar xzf "$t"; done)
           V=$(find "$RUNNER_TEMP/clap-validator" -type f -name clap-validator | head -1)
           chmod +x "$V"
           fail=0
-          for b in dist/CLAP/*.clap; do
+          for b in dist/Roland_Emu/CLAP/*.clap; do
             echo "::group::$b"
             "$V" validate "$b" || fail=1
             echo "::endgroup::"
           done
-          for d in "${TMPDIR:-/tmp}"/clap-validator/*/state-reproducibility-binary; do
-            [ -f "$d/state-expected" ] || continue
-            echo "== $d"
-            cmp -l "$d/state-expected" "$d/state-actual" | head -20 || true
-            diff <(strings -n 3 "$d/state-expected") <(strings -n 3 "$d/state-actual") || true
+          exit $fail
+
+      - name: auval (AU)
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R dist/Roland_Emu/Components/*.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 3
+          auval -a | grep -i ScEm || true
+          fail=0
+          for sub in X308 X508 FA76; do
+            echo "::group::auval aumu $sub ScEm"
+            auval -strict -v aumu $sub ScEm || fail=1
+            echo "::endgroup::"
           done
           exit $fail
+
+      - name: pluginval (VST3)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/pluginval"
+          gh release download -R Tracktion/pluginval -p '*macOS*' -D "$RUNNER_TEMP/pluginval"
+          (cd "$RUNNER_TEMP/pluginval" && unzip -o -q *.zip)
+          P=$(find "$RUNNER_TEMP/pluginval" -type f -path "*MacOS/pluginval" | head -1)
+          fail=0
+          for b in dist/Roland_Emu/VST3/*.vst3; do
+            echo "::group::$b"
+            "$P" --strictness-level 5 --skip-gui-tests --timeout-ms 300000 --validate "$b" || fail=1
+            echo "::endgroup::"
+          done
+          exit $fail
+
+      - name: Zip
+        if: always()
+        run: |
+          [ -d dist/Roland_Emu ] || exit 0
+          cd dist && ditto -c -k --sequesterRsrc --keepParent Roland_Emu "Roland_Emu-${GITHUB_SHA::7}.zip"
+          ls -la
 
       - name: Artefato
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          if-no-files-found: warn
           name: Roland_Emu-${{ github.sha }}
-          path: dist
+          path: dist/*.zip
+          if-no-files-found: warn
+
+      - name: Release (tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/*.zip --title "Roland_Emu ${GITHUB_REF_NAME}" \
+            --notes "Plugins XV-3080, XV-5080 e Fantom FA-76 (CLAP, VST3, AU) para macOS. Veja LEIA-ME.md dentro do zip. Sem ROMs." \
+            || gh release upload "${GITHUB_REF_NAME}" dist/*.zip --clobber
 
       - name: ccache
         if: always()

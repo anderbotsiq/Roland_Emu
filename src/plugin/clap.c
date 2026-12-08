@@ -2430,4 +2430,12 @@ static const void *entry_get_factory(const char *id)
 	return strcmp(id, CLAP_PLUGIN_FACTORY_ID) == 0 ? &factory : NULL;
 }
 
+#ifdef SCEMU_CLAP_FIRST
+/* clap-wrapper's clap-first build: this file a static library, the CLAP, the VST3 and the AU each exporting its own
+ * clap_entry of these (src/plugin/clap_entry.c) */
+bool scemu_clap_entry_init(const char *plugin_path) { return entry_init(plugin_path); }
+void scemu_clap_entry_deinit(void) { entry_deinit(); }
+const void *scemu_clap_entry_get_factory(const char *id) { return entry_get_factory(id); }
+#else
 CLAP_EXPORT const clap_plugin_entry_t clap_entry = { CLAP_VERSION_INIT, entry_init, entry_deinit, entry_get_factory };
+#endif

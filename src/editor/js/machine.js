@@ -1521,6 +1521,9 @@ const LIBRARIES = [
 	['synthfs', 'synthfs', 'Sampler disks and wave boards'],
 	['miniz', 'miniz', 'Zip files'],
 	['clap', 'CLAP', 'The plugin’s interface', 'plugin'],
+	['clap-wrapper', 'clap-wrapper', 'The VST3 and the AU around the CLAP (macOS)', 'plugin'],
+	['vst3sdk', 'VST3 SDK', 'The VST3 plugin’s interface (macOS)', 'plugin'],
+	['audiounitsdk', 'AudioUnitSDK', 'The AU plugin’s interface (macOS)', 'plugin'],
 	['noto', 'Noto Sans', 'Type'],
 	['dejavu', 'DejaVu Sans', 'Type'],
 ];

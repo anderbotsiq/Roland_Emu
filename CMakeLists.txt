@@ -8,6 +8,12 @@ if(APPLE)
 	enable_language(OBJC OBJCXX)
 	# Darwin's own calls (flock, ...) beside the _POSIX_C_SOURCE the sources ask for; Apple's GL without its warnings
 	add_compile_definitions(_DARWIN_C_SOURCE GL_SILENCE_DEPRECATION)
+	# the plugins' bundles export their entries alone
+	set(CMAKE_C_VISIBILITY_PRESET hidden)
+	set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+	set(CMAKE_OBJC_VISIBILITY_PRESET hidden)
+	set(CMAKE_OBJCXX_VISIBILITY_PRESET hidden)
+	set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 endif()
 
 set(CMAKE_C_STANDARD 11)
@@ -392,11 +398,19 @@ endif()
 
 # scemu.clap, the plugin: one instrument per model, scgui's machine and editor
 if(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host AND APPLE)
-	# macOS: a bundle per model (clap.c's SCEMU_PLUGIN_MODEL), with this build's vendor and ids
+	# macOS: a plugin per model (clap.c's SCEMU_PLUGIN_MODEL), with this build's vendor and ids; CLAP, VST3 and AUv2
+	# through clap-wrapper's clap-first build, or a CLAP alone without it
+	option(SCEMU_MAC_WRAPPERS "Build the VST3 and the AU beside the CLAP, with clap-wrapper (downloads it and its SDKs)" ON)
 	set(SCEMU_MAC_MODELS xv3080 xv5080 fantom CACHE STRING "the models the macOS build makes a plugin of")
 	set(SCEMU_MAC_NAME_xv3080 "XV-3080")
 	set(SCEMU_MAC_NAME_xv5080 "XV-5080")
 	set(SCEMU_MAC_NAME_fantom "Fantom FA-76")
+	# the AU's type, subtype and manufacturer (four characters each)
+	set(SCEMU_MAC_AU_xv3080 X308)
+	set(SCEMU_MAC_AU_xv5080 X508)
+	set(SCEMU_MAC_AU_fantom FA76)
+	set(SCEMU_MAC_AU_MANUFACTURER ScEm)
+	set(SCEMU_MAC_VENDOR "SoundCarcass Mac")
 	set(SCEMU_MAC_BUNDLE_PREFIX "com.anderbotsiq.scemu." CACHE STRING "the macOS bundles' and plugins' ids, the model's name after it")
 	set(SCEMU_MAC_VERSION 0.1.0)
 	# what every model's plugin is built of
@@ -404,23 +418,58 @@ if(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host AND APPLE)
 	target_include_directories(scemu_clap INTERFACE thirdparty/clap/include)
 	target_link_libraries(scemu_clap INTERFACE scemu_host editor_window)
 	target_compile_definitions(scemu_clap INTERFACE SCEMU_ID_PREFIX="${SCEMU_MAC_BUNDLE_PREFIX}")
+	if(SCEMU_MAC_WRAPPERS)
+		include(FetchContent)
+		set(CLAP_SDK_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/clap CACHE PATH "the CLAP SDK clap-wrapper builds with")
+		set(CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES ON CACHE BOOL "" FORCE)
+		set(CLAP_WRAPPER_COPY_AFTER_BUILD OFF CACHE BOOL "" FORCE)
+		FetchContent_Declare(clap-wrapper GIT_REPOSITORY https://github.com/free-audio/clap-wrapper.git
+			GIT_TAG v0.18.0 GIT_SHALLOW TRUE)
+		FetchContent_MakeAvailable(clap-wrapper)
+		set(SCEMU_MAC_FORMATS CLAP VST3 AUV2)
+	endif()
 	foreach(model ${SCEMU_MAC_MODELS})
-		set(t scemu_clap_${model})
-		add_library(${t} MODULE src/plugin/clap.c)
-		target_link_libraries(${t} PRIVATE scemu_clap)
-		target_compile_definitions(${t} PRIVATE SCEMU_PLUGIN_MODEL="${model}")
-		target_compile_options(${t} PRIVATE -Wall -Wextra -Wno-unused-parameter)
-		# SoundCarcass XV-3080.clap/Contents/MacOS/SoundCarcass XV-3080, only clap_entry leaving it
-		set_target_properties(${t} PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION clap PREFIX "" SUFFIX ""
-			OUTPUT_NAME "SoundCarcass ${SCEMU_MAC_NAME_${model}}"
-			MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/plugin.Info.plist.in
-			MACOSX_BUNDLE_BUNDLE_NAME "SoundCarcass ${SCEMU_MAC_NAME_${model}}"
-			MACOSX_BUNDLE_GUI_IDENTIFIER ${SCEMU_MAC_BUNDLE_PREFIX}${model}
-			MACOSX_BUNDLE_SHORT_VERSION_STRING ${SCEMU_MAC_VERSION}
-			MACOSX_BUNDLE_BUNDLE_VERSION ${SCEMU_MAC_VERSION}
-			C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
-		target_link_options(${t} PRIVATE
-			-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/src/plugin/clap_exports_macos.txt -Wl,-dead_strip)
+		set(name "SoundCarcass ${SCEMU_MAC_NAME_${model}}")
+		if(SCEMU_MAC_WRAPPERS)
+			# the plugin's code as a static library; SoundCarcass XV-3080.clap, .vst3 and .component from it
+			set(impl scemu_impl_${model})
+			add_library(${impl} STATIC src/plugin/clap.c)
+			target_link_libraries(${impl} PUBLIC scemu_clap)
+			target_compile_definitions(${impl} PRIVATE SCEMU_PLUGIN_MODEL="${model}" SCEMU_CLAP_FIRST=1)
+			target_compile_options(${impl} PRIVATE -Wall -Wextra -Wno-unused-parameter)
+			make_clapfirst_plugins(
+				TARGET_NAME scemu_${model}
+				IMPL_TARGET ${impl}
+				OUTPUT_NAME "${name}"
+				ENTRY_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/plugin/clap_entry.c
+				BUNDLE_IDENTIFIER ${SCEMU_MAC_BUNDLE_PREFIX}${model}
+				BUNDLE_VERSION ${SCEMU_MAC_VERSION}
+				COPY_AFTER_BUILD FALSE
+				PLUGIN_FORMATS ${SCEMU_MAC_FORMATS}
+				ASSET_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/plugins
+				AUV2_MANUFACTURER_NAME "${SCEMU_MAC_VENDOR}"
+				AUV2_MANUFACTURER_CODE ${SCEMU_MAC_AU_MANUFACTURER}
+				AUV2_SUBTYPE_CODE ${SCEMU_MAC_AU_${model}}
+				AUV2_INSTRUMENT_TYPE aumu)
+		else()
+			# SoundCarcass XV-3080.clap/Contents/MacOS/SoundCarcass XV-3080, only clap_entry leaving it
+			set(t scemu_clap_${model})
+			add_library(${t} MODULE src/plugin/clap.c)
+			target_link_libraries(${t} PRIVATE scemu_clap)
+			target_compile_definitions(${t} PRIVATE SCEMU_PLUGIN_MODEL="${model}")
+			target_compile_options(${t} PRIVATE -Wall -Wextra -Wno-unused-parameter)
+			set_target_properties(${t} PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION clap PREFIX "" SUFFIX ""
+				OUTPUT_NAME "${name}"
+				LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/plugins
+				MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/plugin.Info.plist.in
+				MACOSX_BUNDLE_BUNDLE_NAME "${name}"
+				MACOSX_BUNDLE_GUI_IDENTIFIER ${SCEMU_MAC_BUNDLE_PREFIX}${model}
+				MACOSX_BUNDLE_SHORT_VERSION_STRING ${SCEMU_MAC_VERSION}
+				MACOSX_BUNDLE_BUNDLE_VERSION ${SCEMU_MAC_VERSION}
+				C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+			target_link_options(${t} PRIVATE
+				-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/src/plugin/clap_exports_macos.txt -Wl,-dead_strip)
+		endif()
 	endforeach()
 elseif(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host)
 	add_library(scemu_clap MODULE src/plugin/clap.c)
@@ -468,6 +517,18 @@ if(TARGET editor_host)
 			list(APPEND ABOUT_FILES about/${name}.txt=${T}/${file})
 		endif()
 	endforeach()
+	# the macOS VST3 and AU: clap-wrapper (MIT), the VST3 SDK (MIT) and the AudioUnitSDK (Apache 2.0) built in
+	if(APPLE AND SCEMU_MAC_WRAPPERS AND TARGET scemu_clap)
+		foreach(lib "clap-wrapper=${clap-wrapper_SOURCE_DIR}/LICENSE" "vst3sdk=${B}/cpm/vst3sdk/LICENSE.txt"
+		            "audiounitsdk=${B}/cpm/AudioUnitSDK/LICENSE.txt")
+			string(REPLACE "=" ";" lib "${lib}")
+			list(GET lib 0 name)
+			list(GET lib 1 file)
+			if(EXISTS "${file}")
+				list(APPEND ABOUT_FILES about/${name}.txt=${file})
+			endif()
+		endforeach()
+	endif()
 	string(REPLACE ";" "," ABOUT_FILE_LIST "${ABOUT_FILES}")
 	string(REGEX REPLACE "(^|,)[^=,]+=" "\\1" ABOUT_FILE_PATHS "${ABOUT_FILE_LIST}")
 	string(REPLACE "," ";" ABOUT_FILE_PATHS "${ABOUT_FILE_PATHS}")
