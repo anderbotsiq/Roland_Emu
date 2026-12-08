@@ -55,6 +55,20 @@ jobs:
           file build/scemu-cli
           otool -L build/scemu-cli
 
+      - name: Empacotar
+        run: |
+          mkdir -p dist
+          cp -R build/scgui.app dist/
+          cp build/scemu-cli dist/
+          for b in dist/*.app dist/scemu-cli; do codesign --force --deep --sign - "$b"; done
+          ls -la dist
+
+      - name: Artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: Roland_Emu-${{ github.sha }}
+          path: dist
+
       - name: ccache
         if: always()
         run: ccache -s || true

@@ -234,3 +234,21 @@ index 0000000..a9e2495
 +}
 +
 +} // namespace qdom::pugl
+diff --git a/src/pugl/window.cpp b/src/pugl/window.cpp
+index f4412da..d3922d1 100644
+--- a/src/pugl/window.cpp
++++ b/src/pugl/window.cpp
+@@ -207,10 +207,11 @@ void expose(qdom_window_t *w)
+ 	qdom_gl_draw(w->gl, &c, w->css(w->width), w->css(w->height), w->scale);
+ }
+ 
+-// the system's refusal of an offer; PUGL's Windows view has none (a drop there comes alone, taken or not)
++// the system's refusal of an offer; PUGL's Windows view has none (a drop there comes alone, taken or not), nor its
++// macOS view (an offer not taken is refused)
+ void reject(qdom_window_t *w, const PuglDataOfferEvent &offer)
+ {
+-#if !defined(_WIN32)
++#if !defined(_WIN32) && !defined(__APPLE__)
+ 	puglRejectOffer(w->view, &offer, 0, 0, w->width, w->height);
+ #endif
+ }

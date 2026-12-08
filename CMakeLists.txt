@@ -376,6 +376,15 @@ if(SCEMU_BUILD_TOOLS AND TARGET editor_window AND TARGET portaudio)
 	               src/scgui/song.c src/scgui/brush.c src/scgui/convert.c)
 	target_link_libraries(scgui PRIVATE scemu_host editor_window scemu_rcm portaudio portmidi)
 	target_include_directories(scgui PRIVATE thirdparty/portmidi/porttime)
+	if(APPLE)
+		# scgui.app: Retina's pixels, the microphone's prompt for the inputs
+		set_target_properties(scgui PROPERTIES MACOSX_BUNDLE TRUE
+			MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/scgui.Info.plist.in
+			MACOSX_BUNDLE_BUNDLE_NAME scgui
+			MACOSX_BUNDLE_GUI_IDENTIFIER com.anderbotsiq.scemu.scgui
+			MACOSX_BUNDLE_SHORT_VERSION_STRING 0.1.0
+			MACOSX_BUNDLE_BUNDLE_VERSION 0.1.0)
+	endif()
 	if(NOT MSVC)
 		target_compile_options(scgui PRIVATE -Wall -Wextra -Wno-unused-parameter)
 	endif()
