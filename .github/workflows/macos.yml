@@ -74,11 +74,19 @@ jobs:
           (cd "$RUNNER_TEMP/clap-validator" && unzip -o -q *.zip && for t in *.tar.gz; do tar xzf "$t"; done && ls -R)
           V=$(find "$RUNNER_TEMP/clap-validator" -type f -name clap-validator | head -1)
           chmod +x "$V"
+          fail=0
           for b in dist/CLAP/*.clap; do
             echo "::group::$b"
-            "$V" validate "$b"
+            "$V" validate "$b" || fail=1
             echo "::endgroup::"
           done
+          for d in "${TMPDIR:-/tmp}"/clap-validator/*/state-reproducibility-binary; do
+            [ -f "$d/state-expected" ] || continue
+            echo "== $d"
+            cmp -l "$d/state-expected" "$d/state-actual" | head -20 || true
+            diff <(strings -n 3 "$d/state-expected") <(strings -n 3 "$d/state-actual") || true
+          done
+          exit $fail
 
       - name: Artefato
         if: always()
