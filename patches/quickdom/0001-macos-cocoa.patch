@@ -1,0 +1,214 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 322cd03..603c104 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -143,7 +143,10 @@ if(QUICKDOM_PUGL AND NOT QUICKDOM_GL)
+ 	message(WARNING "quickdom: quickdom_pugl needs quickdom_gl, it is not built")
+ 	set(QUICKDOM_PUGL OFF)
+ endif()
+-if(QUICKDOM_PUGL AND NOT WIN32)
++if(QUICKDOM_PUGL AND APPLE)
++	# macOS: Cocoa, its Objective-C++ beside the C++
++	enable_language(OBJC OBJCXX)
++elseif(QUICKDOM_PUGL AND NOT WIN32)
+ 	find_package(X11)
+ 	if(NOT X11_FOUND OR NOT TARGET OpenGL::GLX)
+ 		message(WARNING "quickdom: no X11 or GLX found, quickdom_pugl is not built")
+@@ -160,6 +163,13 @@ if(QUICKDOM_PUGL)
+ 			target_include_directories(quickdom_pugl_view PUBLIC ${PROJECT_SOURCE_DIR}/thirdparty/pugl/include)
+ 			target_compile_definitions(quickdom_pugl_view PUBLIC PUGL_STATIC PRIVATE PUGL_INTERNAL)
+ 			target_link_libraries(quickdom_pugl_view PUBLIC ${QUICKDOM_GL_LIB} gdi32 user32 shell32 shlwapi dwmapi)
++		elseif(APPLE)
++			add_library(quickdom_pugl_view STATIC thirdparty/pugl/src/common.c thirdparty/pugl/src/internal.c
++				thirdparty/pugl/src/mac.m thirdparty/pugl/src/mac_gl.m)
++			target_include_directories(quickdom_pugl_view PUBLIC ${PROJECT_SOURCE_DIR}/thirdparty/pugl/include)
++			target_compile_definitions(quickdom_pugl_view PUBLIC PUGL_STATIC PRIVATE PUGL_INTERNAL)
++			target_link_libraries(quickdom_pugl_view PUBLIC ${QUICKDOM_GL_LIB} "-framework Cocoa" "-framework CoreVideo"
++				"-framework QuartzCore")
+ 		else()
+ 			add_library(quickdom_pugl_view STATIC thirdparty/pugl/src/common.c thirdparty/pugl/src/internal.c
+ 				thirdparty/pugl/src/x11.c thirdparty/pugl/src/x11_gl.c)
+@@ -179,10 +189,17 @@ if(QUICKDOM_PUGL)
+ 		endif()
+ 		set(QUICKDOM_PUGL_LIB quickdom_pugl_view)
+ 	endif()
+-	add_library(quickdom_pugl STATIC src/pugl/window.cpp src/pugl/keys.cpp src/pugl/x11.cpp)
++	if(APPLE)
++		set(QUICKDOM_PUGL_SYSTEM src/pugl/mac.mm)
++	else()
++		set(QUICKDOM_PUGL_SYSTEM src/pugl/x11.cpp)
++	endif()
++	add_library(quickdom_pugl STATIC src/pugl/window.cpp src/pugl/keys.cpp ${QUICKDOM_PUGL_SYSTEM})
+ 	target_include_directories(quickdom_pugl PUBLIC ${PROJECT_SOURCE_DIR}/include PRIVATE ${PROJECT_SOURCE_DIR}/src)
+ 	target_link_libraries(quickdom_pugl PUBLIC quickdom quickdom_gl ${QUICKDOM_PUGL_LIB} PRIVATE ${QUICKDOM_GL_LIB})
+-	if(NOT WIN32)
++	if(APPLE)
++		target_link_libraries(quickdom_pugl PRIVATE "-framework Cocoa")
++	elseif(NOT WIN32)
+ 		target_link_libraries(quickdom_pugl PRIVATE X11::X11)
+ 	endif()
+ 	target_compile_options(quickdom_pugl PRIVATE ${QUICKDOM_WARNINGS})
+diff --git a/src/css/values.cpp b/src/css/values.cpp
+index 99f170b..0450e7a 100644
+--- a/src/css/values.cpp
++++ b/src/css/values.cpp
+@@ -5,6 +5,11 @@
+ #include <charconv>
+ #include <cmath>
+ #include <cstring>
++#if defined(__APPLE__)
++#include <cstdlib>
++#include <string>
++#include <xlocale.h>
++#endif
+ 
+ namespace qdom
+ {
+@@ -73,7 +78,14 @@ double to_double(std::string_view s)
+ 	if (!s.empty() && s[0] == '+')
+ 		s.remove_prefix(1);
+ 	double v = 0;
++#if defined(__APPLE__)
++	// Apple's libc++ reads no double with from_chars before macOS 26: strtod in the C locale (a host's own locale
++	// may write a decimal comma)
++	const std::string text(s);
++	v = strtod_l(text.c_str(), nullptr, LC_C_LOCALE);
++#else
+ 	std::from_chars(s.data(), s.data() + s.size(), v);
++#endif
+ 	return v;
+ }
+ 
+diff --git a/src/gl/api.h b/src/gl/api.h
+index 39178dc..503d034 100644
+--- a/src/gl/api.h
++++ b/src/gl/api.h
+@@ -14,6 +14,14 @@
+ #include <windows.h>
+ #include <GL/gl.h>
+ #include <GL/glext.h>
++#elif defined(__APPLE__)
++// macOS: the OpenGL framework's legacy (2.1) context, its entry points linked directly; the framebuffer objects
++// come with it as ARB_framebuffer_object
++#ifndef GL_SILENCE_DEPRECATION
++#define GL_SILENCE_DEPRECATION
++#endif
++#include <OpenGL/gl.h>
++#include <OpenGL/glext.h>
+ #else
+ #define GL_GLEXT_PROTOTYPES
+ #include <GL/gl.h>
+diff --git a/src/pugl/keys.cpp b/src/pugl/keys.cpp
+index 4934186..4657870 100644
+--- a/src/pugl/keys.cpp
++++ b/src/pugl/keys.cpp
+@@ -58,6 +58,29 @@ constexpr const char *CODES[128] = {
+ 	nullptr, "NumpadComma", nullptr, nullptr, nullptr, "MetaLeft", "MetaRight", "ContextMenu",
+ };
+ 
++#if defined(__APPLE__)
++// the codes by macOS's virtual key codes (Carbon's kVK_*), the places on an ANSI keyboard
++constexpr const char *MAC_CODES[128] = {
++	/* 0x00 */ "KeyA", "KeyS", "KeyD", "KeyF", "KeyH", "KeyG", "KeyZ", "KeyX",
++	/* 0x08 */ "KeyC", "KeyV", "IntlBackslash", "KeyB", "KeyQ", "KeyW", "KeyE", "KeyR",
++	/* 0x10 */ "KeyY", "KeyT", "Digit1", "Digit2", "Digit3", "Digit4", "Digit6", "Digit5",
++	/* 0x18 */ "Equal", "Digit9", "Digit7", "Minus", "Digit8", "Digit0", "BracketRight", "KeyO",
++	/* 0x20 */ "KeyU", "BracketLeft", "KeyI", "KeyP", "Enter", "KeyL", "KeyJ", "Quote",
++	/* 0x28 */ "KeyK", "Semicolon", "Backslash", "Comma", "Slash", "KeyN", "KeyM", "Period",
++	/* 0x30 */ "Tab", "Space", "Backquote", "Backspace", nullptr, "Escape", "MetaRight", "MetaLeft",
++	/* 0x38 */ "ShiftLeft", "CapsLock", "AltLeft", "ControlLeft", "ShiftRight", "AltRight", "ControlRight", "Fn",
++	/* 0x40 */ "F17", "NumpadDecimal", nullptr, "NumpadMultiply", nullptr, "NumpadAdd", nullptr, "NumLock",
++	/* 0x48 */ "AudioVolumeUp", "AudioVolumeDown", "AudioVolumeMute", "NumpadDivide", "NumpadEnter", nullptr,
++	           "NumpadSubtract", "F18",
++	/* 0x50 */ "F19", "NumpadEqual", "Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5",
++	/* 0x58 */ "Numpad6", "Numpad7", "F20", "Numpad8", "Numpad9", "IntlYen", "IntlRo", "NumpadComma",
++	/* 0x60 */ "F5", "F6", "F7", "F3", "F8", "F9", "Lang2", "F11",
++	/* 0x68 */ "Lang1", "F13", "F16", "F14", nullptr, "F10", "ContextMenu", "F12",
++	/* 0x70 */ nullptr, "F15", "Insert", "Home", "PageUp", "Delete", "F4", "End",
++	/* 0x78 */ "F2", "PageDown", "F1", "ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp", nullptr,
++};
++#endif
++
+ void utf8(uint32_t c, std::string &out)
+ {
+ 	if (c < 0x80)
+@@ -140,6 +163,8 @@ const char *key_code(uint32_t keycode, uint32_t key)
+ {
+ #if defined(_WIN32)
+ 	return scan_code(keycode, key);
++#elif defined(__APPLE__)
++	return keycode < 128 ? MAC_CODES[keycode] : nullptr;
+ #else
+ 	return keycode >= 8 && keycode - 8 < 128 ? CODES[keycode - 8] : nullptr;
+ #endif
+diff --git a/src/pugl/mac.mm b/src/pugl/mac.mm
+new file mode 100644
+index 0000000..a9e2495
+--- /dev/null
++++ b/src/pugl/mac.mm
+@@ -0,0 +1,65 @@
++// Copyright 2026 Ian Karlsson
++// The window's requests of the system on macOS (x11.cpp's on Linux): the display is PUGL's native world (the
++// NSApplication), a window its native view (an NSView).
++#include "pugl/keys.h"
++
++#import <Cocoa/Cocoa.h>
++
++namespace qdom::pugl
++{
++
++namespace
++{
++
++NSView *view_of(uintptr_t window)
++{
++	id object = reinterpret_cast<id>(reinterpret_cast<void *>(window));
++	return [object isKindOfClass:[NSView class]] ? static_cast<NSView *>(object) : nil;
++}
++
++} // namespace
++
++void ask_focus(void *display, uintptr_t window)
++{
++	NSView *view = view_of(window);
++	NSWindow *w = view ? [view window] : nil;
++	if (!w)
++		return;
++	if (![NSApp isActive])
++		[NSApp activateIgnoringOtherApps:YES];
++	[w makeKeyAndOrderFront:nil];
++	[w makeFirstResponder:view];
++}
++
++void give_focus(void *display, uintptr_t window)
++{
++	NSView *view = view_of(window);
++	NSWindow *w = view ? [view window] : nil;
++	if (w)
++		[w makeFirstResponder:view];
++}
++
++void detectable_repeat(void *display)
++{
++	// Cocoa sends a held key's repeats as presses alone (isARepeat), with no releases between them
++}
++
++bool focus_within(void *display, const uintptr_t *windows, size_t count)
++{
++	NSWindow *key = [NSApp keyWindow];
++	if (!key || !count)
++		return false;
++	NSResponder *responder = [key firstResponder];
++	if (![responder isKindOfClass:[NSView class]])
++		return false;
++	NSView *focus = static_cast<NSView *>(responder);
++	for (size_t i = 0; i < count; i++)
++	{
++		NSView *view = view_of(windows[i]);
++		if (view && (focus == view || [focus isDescendantOf:view]))
++			return true;
++	}
++	return false;
++}
++
++} // namespace qdom::pugl

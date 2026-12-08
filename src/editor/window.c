@@ -8,6 +8,11 @@
 #include <stdatomic.h>
 #include <sys/stat.h>
 #include <nfd.h>
+#ifdef __APPLE__
+#include <dispatch/dispatch.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 #endif
 
 /* the window's entry: the platform over the host, the DOM renderer on quickdom's document, the editor */
@@ -174,6 +179,11 @@ static void *browse_thread(void *arg)
 		char *folder = start_folder(j->start);
 #ifdef _WIN32
 		const nfdwindowhandle_t parent = { NFD_WINDOW_HANDLE_TYPE_WINDOWS, (void *)j->parent };
+#elif defined(__APPLE__)
+		/* the NSWindow the view (an NSView) is in */
+		void *window = j->parent
+			? (void *)((id (*)(id, SEL))objc_msgSend)((id)(void *)j->parent, sel_registerName("window")) : NULL;
+		const nfdwindowhandle_t parent = { NFD_WINDOW_HANDLE_TYPE_COCOA, window };
 #else
 		const nfdwindowhandle_t parent = { NFD_WINDOW_HANDLE_TYPE_X11, (void *)j->parent };
 #endif
@@ -269,6 +279,20 @@ static void *browse_thread(void *arg)
 	return NULL;
 }
 
+#ifdef __APPLE__
+/* the dialog on the main queue: nothing opened for a window that went in the meantime */
+static void browse_main(void *arg)
+{
+	browse_job_t *j = arg;
+	if (atomic_load(&j->state) == JOB_LEFT)
+	{
+		job_free(j);
+		return;
+	}
+	browse_thread(j);
+}
+#endif
+
 static bool op_browse(void *user, int id, const editor_browse_t *b)
 {
 	editor_window_t *w = user;
@@ -302,6 +326,11 @@ static bool op_browse(void *user, int id, const editor_browse_t *b)
 			j->filter_count++;
 		}
 	j->parent = qdom_window_native(w->win);
+#ifdef __APPLE__
+	/* AppKit's panels open on the main thread alone: the dialog runs modal there once this event is done with,
+	 * and answers the job as the thread would */
+	dispatch_async_f(dispatch_get_main_queue(), j, browse_main);
+#else
 	pthread_t t;
 	if (pthread_create(&t, NULL, browse_thread, j))
 	{
@@ -309,6 +338,7 @@ static bool op_browse(void *user, int id, const editor_browse_t *b)
 		return false;
 	}
 	pthread_detach(t);
+#endif
 	w->job = j;
 	return true;
 }
