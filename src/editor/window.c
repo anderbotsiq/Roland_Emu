@@ -481,6 +481,12 @@ void editor_window_pixels(const editor_window_t *w, int *width, int *height)
 	qdom_window_pixels(w->win, width, height);
 }
 
+double editor_window_scale(const editor_window_t *w)
+{
+	const double scale = qdom_window_scale(w->win);
+	return scale > 0 ? scale : 1;
+}
+
 void editor_window_size(const editor_window_t *w, int *width, int *height)
 {
 	int pw, ph;

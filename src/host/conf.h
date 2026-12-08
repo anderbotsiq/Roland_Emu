@@ -101,6 +101,9 @@
  *     fix_xfer_masked = yes             # the XV-5080's hang when a note comes while the panel reads the sample
  *                                       #   memory fixed (SCEMU_FIX_XFER_MASKED): no without the key, yes in a new
  *                                       #   XV-5080 profile
+ *     sh2_interpreter = yes             # the SH-2 through the interpreter rather than the dynamic translator
+ *                                       #   (SCEMU_SH2_INTERPRETER=1 likewise; taken on its own where the process
+ *                                       #   may make no code)
  *     output_b = 3-4                    # an output pair by its key (scemu_pair_t's: a, b, out2, direct1, rec ...) on
  *     output_b_device = "Scarlett (ALSA)" #  those channels of the host's device of that name ("" or none the settings'
  *                                       #   audio_device), or off; pairs on one device and channels are mixed.
@@ -211,6 +214,7 @@ typedef struct scgui_profile
 	bool nvram_mame;
 	bool fix_timer_relink;
 	bool fix_xfer_masked;
+	bool sh2_interpreter;            /* the SH-2 through the interpreter, not the dynamic translator */
 	int volume;                      /* the VOLUME knob; -1 the model's calibrated place (scemu_volume_default) */
 	int levels[SCGUI_LEVELS];        /* the input's knobs, 0-127 (rec_level, rec_level_l, rec_level_r, sens); -1 the
 	                                  * place where the input is taken as it comes */

@@ -1127,6 +1127,8 @@ static bool take_profile(void *target, const char *key, const char *value, char 
 		return boolean(value, &p->fix_timer_relink) || (snprintf(why, why_size, "yes or no"), false);
 	if (!strcmp(key, "fix_xfer_masked"))
 		return boolean(value, &p->fix_xfer_masked) || (snprintf(why, why_size, "yes or no"), false);
+	if (!strcmp(key, "sh2_interpreter"))
+		return boolean(value, &p->sh2_interpreter) || (snprintf(why, why_size, "yes or no"), false);
 	if (!strcmp(key, "usb"))
 		return (p->has_usb = boolean(value, &p->usb)) || (snprintf(why, why_size, "yes or no"), false);
 	if (!strcmp(key, "data_card_protect"))

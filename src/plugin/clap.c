@@ -32,10 +32,33 @@
 #include "host/resample.h"
 #include "core/midi.h"
 
-#define VENDOR "SoundCarcass"
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#endif
+
 #define URL "https://github.com/superctr/sound-carcass"
 #define PLUGIN_VERSION "0.1.0"
+/* the macOS build's own vendor and ids, and only the models it is made for (SCEMU_PLUGIN_MODELS, a comma-separated
+ * list of scemu_models' names, or SCEMU_PLUGIN_MODEL for a bundle of one) */
+#ifdef __APPLE__
+#define VENDOR "SoundCarcass Mac"
+#ifndef SCEMU_ID_PREFIX
+#define SCEMU_ID_PREFIX "com.anderbotsiq.scemu."
+#endif
+#if !defined(SCEMU_PLUGIN_MODELS) && !defined(SCEMU_PLUGIN_MODEL)
+#define SCEMU_PLUGIN_MODELS "xv3080,xv5080,fantom"
+#endif
+#else
+#define VENDOR "SoundCarcass"
+#endif
+#ifdef SCEMU_ID_PREFIX
+#define ID_PREFIX SCEMU_ID_PREFIX
+#else
 #define ID_PREFIX "net.superctr.sound-carcass."
+#endif
+#if defined(SCEMU_PLUGIN_MODEL) && !defined(SCEMU_PLUGIN_MODELS)
+#define SCEMU_PLUGIN_MODELS SCEMU_PLUGIN_MODEL
+#endif
 
 #define SOURCE_BLOCK 64            /* machine frames rendered per pull */
 #define MIDI_OUT_ARENA 8192        /* sysex the machine sends within one process call */
@@ -47,6 +70,8 @@
 
 #ifdef _WIN32
 #define WINDOW_API CLAP_WINDOW_API_WIN32
+#elif defined(__APPLE__)
+#define WINDOW_API CLAP_WINDOW_API_COCOA
 #else
 #define WINDOW_API CLAP_WINDOW_API_X11
 #endif
@@ -175,6 +200,9 @@ typedef struct instance
 	uint32_t width, height;        /* device pixels */
 	clap_id timer;
 	bool timer_on;
+#ifdef __APPLE__
+	CFRunLoopTimerRef own_timer;   /* the main run loop's, where the host has no timers */
+#endif
 	struct timespec t0;
 	double ready_at, now;
 	bool was_live;
@@ -538,6 +566,11 @@ static void machine_start(instance_t *in, bool reset)
 	for (int id = 0; id < PARAM_COUNT; id++)
 		atomic_store(&in->taken[id], -1);
 	profile_from_params(in, &mc->profile);
+	if (!scmachine_jit_available())
+		logf_(in, CLAP_LOG_WARNING, "%s: the host lets the plugin make no code (JIT, MAP_JIT refused): the CPU runs through "
+		      "the interpreter, and the XV's effects DSP, which has no interpreter, is silent", in->info->title);
+	else if (scmachine_sh2_interpreter(&mc->profile))
+		logf_(in, CLAP_LOG_INFO, "%s: the CPU runs through the interpreter", in->info->title);
 	if (!scmachine_plan(mc, err, sizeof(err)))
 	{
 		logf_(in, CLAP_LOG_WARNING, "%s: %s", in->info->title, err);
@@ -1932,6 +1965,17 @@ static double wall_ms(const instance_t *in)
 	return 1000.0 * (double)(t.tv_sec - in->t0.tv_sec) + (double)(t.tv_nsec - in->t0.tv_nsec) / 1e6;
 }
 
+/* the host's size for the view: device pixels, on macOS points (the view's backing scale times them) */
+static void set_window_size(instance_t *in)
+{
+#ifdef __APPLE__
+	const double scale = editor_window_scale(in->window);
+	editor_window_set_pixels(in->window, (int)(in->width * scale + 0.5), (int)(in->height * scale + 0.5));
+#else
+	editor_window_set_pixels(in->window, (int)in->width, (int)in->height);
+#endif
+}
+
 static bool window_open(instance_t *in)
 {
 	if (in->window)
@@ -1958,7 +2002,7 @@ static bool window_open(instance_t *in)
 		logf_(in, CLAP_LOG_WARNING, "%s: no window: %s", in->info->title, err);
 		return false;
 	}
-	editor_window_set_pixels(in->window, (int)in->width, (int)in->height);
+	set_window_size(in);
 	return true;
 }
 
@@ -2021,6 +2065,29 @@ static void on_timer(const clap_plugin_t *plugin, clap_id timer_id)
 
 static const clap_plugin_timer_support_t timer_ext = { on_timer };
 
+#ifdef __APPLE__
+/* a timer of the main run loop's, for a host (or a wrapper) that gives none */
+static void own_tick(CFRunLoopTimerRef timer, void *info)
+{
+	(void)timer;
+	instance_t *in = info;
+	on_timer(&in->plugin, in->timer);
+}
+
+static bool own_timer_start(instance_t *in)
+{
+	CFRunLoopTimerContext context = { 0, in, NULL, NULL, NULL };
+	const double period = TIMER_MS / 1000.0;
+	in->own_timer = CFRunLoopTimerCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + period, period, 0, 0, own_tick,
+	                                     &context);
+	if (!in->own_timer)
+		return false;
+	in->timer = CLAP_INVALID_ID;
+	CFRunLoopAddTimer(CFRunLoopGetMain(), in->own_timer, kCFRunLoopCommonModes);
+	return true;
+}
+#endif
+
 static bool gui_is_api_supported(const clap_plugin_t *plugin, const char *api, bool is_floating)
 {
 	return !strcmp(api, WINDOW_API);
@@ -2038,11 +2105,13 @@ static bool gui_create(const clap_plugin_t *plugin, const char *api, bool is_flo
 	instance_t *in = plugin->plugin_data;
 	if (strcmp(api, WINDOW_API) || in->gui)
 		return false;
+#ifndef __APPLE__
 	if (!in->host_timer || !in->host_timer->register_timer)
 	{
 		logf_(in, CLAP_LOG_WARNING, "%s: the host has no timers, so no window", in->info->title);
 		return false;
 	}
+#endif
 	in->gui = true;
 	in->floating = is_floating;
 	in->parent = 0;
@@ -2055,7 +2124,12 @@ static bool gui_create(const clap_plugin_t *plugin, const char *api, bool is_flo
 	}
 	if (!in->started)
 		machine_start(in, false);
-	in->timer_on = in->host_timer->register_timer(in->host, TIMER_MS, &in->timer);
+	in->timer_on = in->host_timer && in->host_timer->register_timer
+	               && in->host_timer->register_timer(in->host, TIMER_MS, &in->timer);
+#ifdef __APPLE__
+	if (!in->timer_on)
+		in->timer_on = own_timer_start(in);
+#endif
 	if (!in->timer_on)
 		logf_(in, CLAP_LOG_WARNING, "%s: the host gave no timer: the window will not move", in->info->title);
 	return true;
@@ -2064,6 +2138,15 @@ static bool gui_create(const clap_plugin_t *plugin, const char *api, bool is_flo
 static void gui_destroy(const clap_plugin_t *plugin)
 {
 	instance_t *in = plugin->plugin_data;
+#ifdef __APPLE__
+	if (in->own_timer)
+	{
+		CFRunLoopTimerInvalidate(in->own_timer);
+		CFRelease(in->own_timer);
+		in->own_timer = NULL;
+	}
+	else
+#endif
 	if (in->timer_on)
 		in->host_timer->unregister_timer(in->host, in->timer);
 	in->timer_on = false;
@@ -2074,10 +2157,16 @@ static void gui_destroy(const clap_plugin_t *plugin)
 static bool gui_set_scale(const clap_plugin_t *plugin, double scale)
 {
 	instance_t *in = plugin->plugin_data;
+#ifdef __APPLE__
+	/* Cocoa's hosts size in points; the view's backing scale is the system's own */
+	(void)in;
+	return false;
+#else
 	if (scale <= 0)
 		return false;
 	in->scale = scale;
 	return true;
+#endif
 }
 
 static bool gui_get_size(const clap_plugin_t *plugin, uint32_t *width, uint32_t *height)
@@ -2088,7 +2177,11 @@ static bool gui_get_size(const clap_plugin_t *plugin, uint32_t *width, uint32_t 
 	if (in->window)
 	{
 		int w, h;
+#ifdef __APPLE__
+		editor_window_size(in->window, &w, &h);   /* points, the backing store's pixels over its scale */
+#else
 		editor_window_pixels(in->window, &w, &h);
+#endif
 		in->width = (uint32_t)w;
 		in->height = (uint32_t)h;
 	}
@@ -2128,7 +2221,7 @@ static bool gui_set_size(const clap_plugin_t *plugin, uint32_t width, uint32_t h
 	in->width = width;
 	in->height = height;
 	if (in->window)
-		editor_window_set_pixels(in->window, (int)width, (int)height);
+		set_window_size(in);
 	return true;
 }
 
@@ -2139,6 +2232,8 @@ static bool gui_set_parent(const clap_plugin_t *plugin, const clap_window_t *win
 		return false;
 #ifdef _WIN32
 	in->parent = (uintptr_t)window->win32;
+#elif defined(__APPLE__)
+	in->parent = (uintptr_t)window->cocoa;   /* the host's NSView */
 #else
 	in->parent = (uintptr_t)window->x11;
 #endif
@@ -2259,6 +2354,27 @@ static const clap_plugin_factory_t factory = { factory_count, factory_descriptor
 
 /* ---------------------------------------------------------------- the entry */
 
+/* whether the build offers a model: all of them, or those SCEMU_PLUGIN_MODELS names */
+static bool model_wanted(const char *name)
+{
+#ifdef SCEMU_PLUGIN_MODELS
+	const char *list = SCEMU_PLUGIN_MODELS;
+	const size_t length = strlen(name);
+	for (const char *at = list; *at;)
+	{
+		const char *comma = strchr(at, ',');
+		const size_t n = comma ? (size_t)(comma - at) : strlen(at);
+		if (n == length && !strncmp(at, name, n))
+			return true;
+		at += n + (comma != NULL);
+	}
+	return false;
+#else
+	(void)name;
+	return true;
+#endif
+}
+
 static bool entry_init(const char *plugin_path)
 {
 	(void)plugin_path;
@@ -2271,7 +2387,7 @@ static bool entry_init(const char *plugin_path)
 	model_count = 0;
 	for (size_t n = 0; n < count; n++)
 	{
-		if (!list[n].emulated)
+		if (!list[n].emulated || !model_wanted(list[n].name))
 			continue;
 		model_entry_t *m = &models[model_count];
 		m->info = &list[n];

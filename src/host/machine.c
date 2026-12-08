@@ -20,6 +20,9 @@
 #include "host/build.h"
 #include "host/states.h"
 #include "synthfs/synthfs.h"
+#if defined(__APPLE__)
+#include <sys/mman.h>
+#endif
 
 void scmachine_queue_put(scmachine_queue_t *q, const uint8_t *bytes, size_t n)
 {
@@ -215,8 +218,11 @@ void scmachine_put_profile(sctext_t *t, const scgui_profile_t *p, bool whole)
 	sctext_str(t, p->ext_port);
 	sctext_put(t, ",\"nvram\":");
 	sctext_str(t, p->nvram);
-	sctext_put(t, ",\"nvram_format\":\"%s\",\"fix_timer_relink\":%s,\"fix_xfer_masked\":%s,\"reset\":",
+	sctext_put(t, ",\"nvram_format\":\"%s\",\"fix_timer_relink\":%s,\"fix_xfer_masked\":%s",
 	    p->nvram_mame ? "mame" : "native", p->fix_timer_relink ? "true" : "false", p->fix_xfer_masked ? "true" : "false");
+	sctext_put(t, ",\"sh2_interpreter\":%s,\"jit_available\":%s", p->sh2_interpreter ? "true" : "false",
+	    scmachine_jit_available() ? "true" : "false");
+	sctext_put(t, ",\"reset\":");
 	sctext_str(t, p->reset);
 	sctext_put(t, ",\"map\":");
 	sctext_str(t, p->map);
@@ -406,6 +412,32 @@ bool scmachine_sound_canvas(const char *model)
 {
 	const scemu_model_info_t *info = scemu_model_info(model);
 	return info && !strncmp(info->series, "SC", 2);
+}
+
+bool scmachine_jit_available(void)
+{
+#if defined(__APPLE__) && defined(MAP_JIT)
+	/* a host under Apple's hardened runtime without the allow-jit entitlement refuses MAP_JIT, the memory sljit
+	 * makes its code in: asked once for the process */
+	static volatile int known = -1;
+	if (known < 0)
+	{
+		const size_t size = 16384;
+		void *block = mmap(NULL, size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
+		if (block != MAP_FAILED)
+			munmap(block, size);
+		known = block != MAP_FAILED;
+	}
+	return known != 0;
+#else
+	return true;
+#endif
+}
+
+bool scmachine_sh2_interpreter(const scgui_profile_t *p)
+{
+	const char *env = getenv("SCEMU_SH2_INTERPRETER");
+	return p->sh2_interpreter || (env && atoi(env) != 0) || !scmachine_jit_available();
 }
 
 bool scmachine_analog(const char *model, const scgui_profile_t *p, bool forced_off, int *variant)
@@ -716,7 +748,8 @@ bool scmachine_load(scmachine_t *mc, bool reset, char *err, size_t err_size)
 		}
 	const scemu_build_t b = {
 		.model = p->model, .romdir = mc->romdir, .rom_paths = mc->rom_paths, .rom_path_count = mc->rom_path_count,
-		.config = { .fixes = (p->fix_timer_relink ? SCEMU_FIX_TIMER_RELINK : 0) | (p->fix_xfer_masked ? SCEMU_FIX_XFER_MASKED : 0) },
+		.config = { .fixes = (p->fix_timer_relink ? SCEMU_FIX_TIMER_RELINK : 0) | (p->fix_xfer_masked ? SCEMU_FIX_XFER_MASKED : 0),
+		            .sh2_interpreter = scmachine_sh2_interpreter(p) },
 		.boards = mc->boards, .board_count = mc->board_count, .pcm_card = pcm,
 		.card = g->card, .card_size = g->card_size, .card_file = mc->card, .card_wanted = g->card_wanted,
 		.card_protect = p->data_card_protect, .simm = { p->simm[0], p->simm[1], p->simm[2] },

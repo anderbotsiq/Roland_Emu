@@ -256,6 +256,12 @@ char *sctext_answer(const char *ok_or_error);
  * deep, known by their contents (`first` whether none is written yet) */
 void scmachine_put_profile(sctext_t *t, const scgui_profile_t *p, bool whole);
 void scmachine_put_analog(sctext_t *t, const char *model, const scgui_profile_t *p, bool forced_off);
+/* Whether the process may make code (false in a host under Apple's hardened runtime without the allow-jit
+ * entitlement), and whether a profile's machine runs its SH-2 through the interpreter: the profile's sh2_interpreter,
+ * SCEMU_SH2_INTERPRETER=1 in the environment, or no code to be made.  The XV's DSP has no interpreter: without
+ * code it is silent. */
+bool scmachine_jit_available(void);
+bool scmachine_sh2_interpreter(const scgui_profile_t *p);
 void scmachine_put_romsets(sctext_t *t, const scgui_settings_t *s, bool look);
 void scmachine_find_boards(sctext_t *t, const char *dir, int depth, bool *first);
 /* a board image of the same kind, header name and number as `want` under a folder, `depth` levels deep: its path */

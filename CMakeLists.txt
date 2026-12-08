@@ -391,7 +391,38 @@ if(SCEMU_BUILD_TOOLS AND TARGET editor_window AND TARGET portaudio)
 endif()
 
 # scemu.clap, the plugin: one instrument per model, scgui's machine and editor
-if(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host)
+if(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host AND APPLE)
+	# macOS: a bundle per model (clap.c's SCEMU_PLUGIN_MODEL), with this build's vendor and ids
+	set(SCEMU_MAC_MODELS xv3080 xv5080 fantom CACHE STRING "the models the macOS build makes a plugin of")
+	set(SCEMU_MAC_NAME_xv3080 "XV-3080")
+	set(SCEMU_MAC_NAME_xv5080 "XV-5080")
+	set(SCEMU_MAC_NAME_fantom "Fantom FA-76")
+	set(SCEMU_MAC_BUNDLE_PREFIX "com.anderbotsiq.scemu." CACHE STRING "the macOS bundles' and plugins' ids, the model's name after it")
+	set(SCEMU_MAC_VERSION 0.1.0)
+	# what every model's plugin is built of
+	add_library(scemu_clap INTERFACE)
+	target_include_directories(scemu_clap INTERFACE thirdparty/clap/include)
+	target_link_libraries(scemu_clap INTERFACE scemu_host editor_window)
+	target_compile_definitions(scemu_clap INTERFACE SCEMU_ID_PREFIX="${SCEMU_MAC_BUNDLE_PREFIX}")
+	foreach(model ${SCEMU_MAC_MODELS})
+		set(t scemu_clap_${model})
+		add_library(${t} MODULE src/plugin/clap.c)
+		target_link_libraries(${t} PRIVATE scemu_clap)
+		target_compile_definitions(${t} PRIVATE SCEMU_PLUGIN_MODEL="${model}")
+		target_compile_options(${t} PRIVATE -Wall -Wextra -Wno-unused-parameter)
+		# SoundCarcass XV-3080.clap/Contents/MacOS/SoundCarcass XV-3080, only clap_entry leaving it
+		set_target_properties(${t} PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION clap PREFIX "" SUFFIX ""
+			OUTPUT_NAME "SoundCarcass ${SCEMU_MAC_NAME_${model}}"
+			MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/plugin.Info.plist.in
+			MACOSX_BUNDLE_BUNDLE_NAME "SoundCarcass ${SCEMU_MAC_NAME_${model}}"
+			MACOSX_BUNDLE_GUI_IDENTIFIER ${SCEMU_MAC_BUNDLE_PREFIX}${model}
+			MACOSX_BUNDLE_SHORT_VERSION_STRING ${SCEMU_MAC_VERSION}
+			MACOSX_BUNDLE_BUNDLE_VERSION ${SCEMU_MAC_VERSION}
+			C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+		target_link_options(${t} PRIVATE
+			-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/src/plugin/clap_exports_macos.txt -Wl,-dead_strip)
+	endforeach()
+elseif(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host)
 	add_library(scemu_clap MODULE src/plugin/clap.c)
 	set_target_properties(scemu_clap PROPERTIES OUTPUT_NAME scemu PREFIX "" SUFFIX ".clap"
 		C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)

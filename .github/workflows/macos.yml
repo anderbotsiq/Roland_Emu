@@ -44,7 +44,6 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          -DSCEMU_BUILD_PLUGIN=OFF
 
       - name: Compilar
         run: cmake --build build --parallel -- -k 0
@@ -60,12 +59,32 @@ jobs:
           mkdir -p dist
           cp -R build/scgui.app dist/
           cp build/scemu-cli dist/
-          for b in dist/*.app dist/scemu-cli; do codesign --force --deep --sign - "$b"; done
+          mkdir -p dist/CLAP
+          cp -R build/*.clap dist/CLAP/
+          for b in dist/*.app dist/scemu-cli dist/CLAP/*.clap; do codesign --force --deep --sign - "$b"; done
+          for b in dist/CLAP/*.clap; do echo "== $b"; plutil -p "$b/Contents/Info.plist"; nm -gU "$b"/Contents/MacOS/*; done
           ls -la dist
 
+      - name: clap-validator (sem ROMs: o plugin carrega mudo)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/clap-validator"
+          gh release download -R free-audio/clap-validator -p '*macos-universal.zip' -D "$RUNNER_TEMP/clap-validator"
+          (cd "$RUNNER_TEMP/clap-validator" && unzip -o -q *.zip && ls -R)
+          V=$(find "$RUNNER_TEMP/clap-validator" -type f -name clap-validator | head -1)
+          chmod +x "$V"
+          for b in dist/CLAP/*.clap; do
+            echo "::group::$b"
+            "$V" validate "$b"
+            echo "::endgroup::"
+          done
+
       - name: Artefato
+        if: always()
         uses: actions/upload-artifact@v4
         with:
+          if-no-files-found: warn
           name: Roland_Emu-${{ github.sha }}
           path: dist
 

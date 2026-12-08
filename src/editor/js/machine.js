@@ -71,7 +71,7 @@ const ask = (request) => {
 };
 const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 // the profile's keys as edited, and the settings' ROM set keys
-const KEYS = ['model', 'rom', 'roms', 'boards_dir', 'boards', 'pcm_card', 'data_card', 'data_card_protect', 'simm', 'scsi', 'cd_speed', 'floppy', 'nvram', 'nvram_format', 'fix_timer_relink', 'fix_xfer_masked', 'files', 'program_version',
+const KEYS = ['model', 'rom', 'roms', 'boards_dir', 'boards', 'pcm_card', 'data_card', 'data_card_protect', 'simm', 'scsi', 'cd_speed', 'floppy', 'nvram', 'nvram_format', 'fix_timer_relink', 'fix_xfer_masked', 'sh2_interpreter', 'files', 'program_version',
 	'system_disk', 'option_board', 'ext_port', 'drive_sounds'];
 const keysOf = (p) => (p ? JSON.stringify(KEYS.map((k) => p[k])) : '');
 const romsOf = (r) => ({ roms: r.roms, boards: r.boards, rom: Object.fromEntries(r.sets.map((s) => [s.name, s.own])),
@@ -161,6 +161,8 @@ function profileText(p) {
 		out.push('fix_timer_relink = yes');
 	if (p.fix_xfer_masked)
 		out.push('fix_xfer_masked = yes');
+	if (p.sh2_interpreter)
+		out.push('sh2_interpreter = yes');
 	for (const [role, path] of Object.entries(p.files || {}))
 		if (path)
 			out.push(`file_${role} = ${q(path)}`);
@@ -982,6 +984,24 @@ function firmware(ctx) {
 			: f.other));
 }
 
+// how the SH-2 runs the firmware: the dynamic translator (JIT), or the interpreter, slower, for a host that lets no code
+// be made (Apple's hardened runtime without allow-jit), where it is taken on its own; the XV's DSP has no interpreter
+function cpuCore(ctx) {
+	const d = M.draft, info = M.info;
+	if (info.profile.model !== d.model)
+		return null;
+	const jit = info.profile.jit_available !== false, interp = !!d.sh2_interpreter || !jit;
+	return section('CPU', interp ? 'interpreter' : 'JIT',
+		h('div', { class: 'ctl' }, h('label', {}, 'CPU'),
+			h('select', { disabled: !jit, title: 'How the machine runs its CPU’s program',
+				onchange: (e) => edit(null, () => { d.sh2_interpreter = e.value === 'interp'; }) },
+			h('option', { value: 'jit', selected: !interp }, 'JIT'),
+			h('option', { value: 'interp', selected: interp }, 'Interpreter'))),
+		h('div', { class: 'hint' }, jit
+			? 'The interpreter is slower: it is there for a host that does not let a plugin make code. Takes effect when the machine starts.'
+			: 'This host does not let the plugin make code (JIT): the CPU runs through the interpreter, and an XV’s effects DSP, which has no interpreter, stays silent.'));
+}
+
 // the analog output stage's model, on a machine that has one: on or off, and beside it which build of the stage
 // where the model lists more than one, the board's own first.  The profile's, taken at once; the VOLUME knob's menu
 // has the same switch, and the page shown is drawn again when that one is used
@@ -1615,7 +1635,7 @@ export const machinePage = {
 				'The unit is in a GM mode, where it answers no requests: what is shown was read before. A sound tab other than GM takes it out.') : null,
 				systemPage(ctx)];
 		return [problem(ctx), banner(ctx), note(),
-			h('div', { class: 'machine' }, overview(ctx), memory(ctx), boards(ctx), samplerPage(ctx), storage(ctx), floppy(ctx), analogStage(ctx), firmware(ctx), profileRoms(ctx)),
+			h('div', { class: 'machine' }, overview(ctx), memory(ctx), boards(ctx), samplerPage(ctx), storage(ctx), floppy(ctx), analogStage(ctx), firmware(ctx), cpuCore(ctx), profileRoms(ctx)),
 			(MACHINES[M.draft.model] || {}).toCome ? h('div', { class: 'hint' }, MACHINES[M.draft.model].toCome) : null];
 	},
 	reads(ctx) { return hasSystem(ctx) && (!M.info || (!ctx.noMachine && sub(ctx) === 'System')) ? systemReads(ctx) : []; },
