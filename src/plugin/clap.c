@@ -1492,10 +1492,17 @@ static bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream
 		char *text = (char *)chunk_copy(body, n + 1);
 		if (text)
 			text[n] = 0;
+		/* a profile's name is not in its text: the instrument's own, as a new one has it (profile_defaults) */
 		if (!memcmp(tag, "RUNP", 4) && text)
+		{
 			has_running = scgui_profile_parse(&running, "", text, err, sizeof(err)) && !strcmp(running.model, in->info->name);
+			snprintf(running.name, sizeof(running.name), "%s", in->info->title);
+		}
 		else if (!memcmp(tag, "PROF", 4) && text)
+		{
 			has_kept = scgui_profile_parse(&kept, "", text, err, sizeof(err)) && !strcmp(kept.model, in->info->name);
+			snprintf(kept.name, sizeof(kept.name), "%s", in->info->title);
+		}
 		else if (!memcmp(tag, "PARM", 4))
 			for (size_t k = 0; k < PARAM_COUNT && 8 * k + 8 <= n; k++)
 				apply_param(in, (int)k, get_f64(body + 8 * k), false);
