@@ -145,6 +145,48 @@ jobs:
           done
           exit $fail
 
+      - name: "Janela do plugin num host de teste (PNG)"
+        timeout-minutes: 10
+        env:
+          # 1: o passo falha se alguma janela sair vazia (cinza)
+          GUI_TEST_STRICT: "0"
+        run: |
+          H=build/scemu-mac-test-host
+          O="$RUNNER_TEMP/gui-test"
+          mkdir -p "$O"
+          rm -f ~/Library/Logs/SoundCarcass/plugin.log
+          C="dist/Roland_Emu/CLAP/SoundCarcass XV-3080.clap"
+          V="dist/Roland_Emu/VST3/SoundCarcass XV-3080.vst3"
+          fail=0
+          t() {
+            name=$1; shift
+            echo "::group::$name"
+            "$H" "$@" --out "$O/$name.png" && r=0 || r=$?
+            echo "::endgroup::"
+            echo "$name: exit $r" | tee -a "$O/results.txt"
+            [ $r -eq 0 ] || fail=1
+          }
+          # a ordem do clap-wrapper no AUv2 (sem show, view fora da janela, sem timer do host) e no VST3
+          t clap-auv2-order --mode clap --order auv2 --late --no-timer --plugin "$C"
+          t clap-vst3-order --mode clap --order vst3 --plugin "$C"
+          # a view do host com layer, como a do Live
+          t clap-vst3-layer --mode clap --order vst3 --layer --plugin "$C"
+          # o AU e o VST3 de verdade, pelo clap-wrapper
+          t au-layer --mode au --au aumu:X308:ScEm --layer
+          t vst3-layer --mode vst3 --layer --plugin "$V"
+          cp ~/Library/Logs/SoundCarcass/plugin.log "$O/" 2>/dev/null || true
+          echo "::group::plugin.log"; cat "$O/plugin.log" 2>/dev/null || true; echo "::endgroup::"
+          cat "$O/results.txt"
+          if [ "$GUI_TEST_STRICT" = 1 ]; then exit $fail; fi
+
+      - name: Artefato do teste de janela
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-test-${{ github.sha }}
+          path: ${{ runner.temp }}/gui-test
+          if-no-files-found: ignore
+
       - name: Zip
         if: always()
         run: |

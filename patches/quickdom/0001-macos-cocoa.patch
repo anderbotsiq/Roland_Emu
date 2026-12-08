@@ -48,6 +48,23 @@ index 322cd03..603c104 100644
  		target_link_libraries(quickdom_pugl PRIVATE X11::X11)
  	endif()
  	target_compile_options(quickdom_pugl PRIVATE ${QUICKDOM_WARNINGS})
+diff --git a/include/quickdom/quickdom_pugl.h b/include/quickdom/quickdom_pugl.h
+index d0c3f94..8108d5e 100644
+--- a/include/quickdom/quickdom_pugl.h
++++ b/include/quickdom/quickdom_pugl.h
+@@ -59,6 +59,12 @@ void qdom_window_destroy(qdom_window_t *w);
+ void qdom_window_attach(qdom_window_t *w, qdom_t *dom);
+ //! The window shown and raised; false when it could not be made.
+ bool qdom_window_show(qdom_window_t *w);
++#ifdef __APPLE__
++//! A line to \p line for each of the view's doings worth a log (realized, shown, configured, exposed, the GL context's
++//! first frame), and with \p magenta the background cleared magenta before the document's paint: a view that draws
++//! nothing from a document that paints nothing, in a host's window.
++void qdom_window_trace(qdom_window_t *w, void (*line)(void *ctx, const char *text), void *ctx, bool magenta);
++#endif
+ //! The system's events for up to timeout seconds (0: those waiting), handed to the document; then a frame at the
+ //! time of the document's last qdom_advance, drawn when something changed (a hidden window's frames run all the
+ //! same, undrawn).
 diff --git a/src/css/values.cpp b/src/css/values.cpp
 index 99f170b..900b4ae 100644
 --- a/src/css/values.cpp
@@ -235,11 +252,90 @@ index 0000000..a9e2495
 +
 +} // namespace qdom::pugl
 diff --git a/src/pugl/window.cpp b/src/pugl/window.cpp
-index f4412da..d3922d1 100644
+index f4412da..16181c5 100644
 --- a/src/pugl/window.cpp
 +++ b/src/pugl/window.cpp
-@@ -207,10 +207,11 @@ void expose(qdom_window_t *w)
+@@ -5,6 +5,7 @@
+ #include <algorithm>
+ #include <cctype>
+ #include <cmath>
++#include <cstdarg>
+ #include <cstdio>
+ #include <cstring>
+ #include <string>
+@@ -86,6 +87,13 @@ struct qdom_window
+ 	bool dragging = false, drag_taken = false;
+ 	double drag_x = 0, drag_y = 0;
+ 	std::vector<qdom_child_t *> children;
++#ifdef __APPLE__
++	// a line for each of the view's doings worth a log, and the background magenta before the paint (macOS hosts)
++	void (*trace)(void *ctx, const char *line) = nullptr;
++	void *trace_ctx = nullptr;
++	bool magenta = false;
++	unsigned long exposes = 0, configures = 0, updates = 0;
++#endif
+ 
+ 	double css(double v) const { return v / (scale > 0 ? scale : 1); }
+ };
+@@ -93,6 +101,27 @@ struct qdom_window
+ namespace
+ {
+ 
++#ifdef __APPLE__
++// a line to the host's log, where it asked for them
++__attribute__((format(printf, 2, 3))) void say(qdom_window_t *w, const char *fmt, ...)
++{
++	if (!w->trace)
++		return;
++	char line[512];
++	va_list ap;
++	va_start(ap, fmt);
++	vsnprintf(line, sizeof(line), fmt, ap);
++	va_end(ap);
++	w->trace(w->trace_ctx, line);
++}
++
++// the first few of a run of events, then one in a hundred
++bool worth_saying(unsigned long n)
++{
++	return n <= 5 || n % 100 == 0;
++}
++#endif
++
+ void flush_move(qdom_window_t *w)
+ {
+ 	if (!w->moved || !w->dom)
+@@ -201,16 +230,40 @@ void expose(qdom_window_t *w)
+ 	}
+ 	if (!w->gl)
+ 		w->gl = qdom_gl_create(w->dom);
++#ifdef __APPLE__
++	if (w->exposes == 1 && w->trace)
++	{
++		const char *version = reinterpret_cast<const char *>(glGetString(GL_VERSION));
++		const char *renderer = reinterpret_cast<const char *>(glGetString(GL_RENDERER));
++		GLint fb[4] = { 0, 0, 0, 0 };
++		glGetIntegerv(GL_VIEWPORT, fb);
++		const unsigned status = w->gl && qdom_gl_load() ? unsigned(glCheckFramebufferStatus(GL_FRAMEBUFFER)) : 0;
++		say(w, "gl: renderer made %s, GL %s on %s, framebuffer status 0x%x (complete 0x%x), viewport %d,%d %dx%d, "
++			   "error 0x%x", w->gl ? "yes" : "NO", version ? version : "?", renderer ? renderer : "?", status,
++			unsigned(GL_FRAMEBUFFER_COMPLETE), fb[0], fb[1], fb[2], fb[3], unsigned(glGetError()));
++	}
++	if (w->magenta)
++	{
++		glViewport(0, 0, GLsizei(w->width), GLsizei(w->height));
++		glClearColor(1, 0, 1, 1);
++		glClear(GL_COLOR_BUFFER_BIT);
++	}
++#endif
+ 	if (!w->gl)
+ 		return;
+ 	const qdom_commands_t c = qdom_paint(w->dom, true);
  	qdom_gl_draw(w->gl, &c, w->css(w->width), w->css(w->height), w->scale);
++#ifdef __APPLE__
++	if (w->exposes == 1 && w->trace)
++		say(w, "gl: first paint done, %zu commands, error 0x%x", size_t(c.count), unsigned(glGetError()));
++#endif
  }
  
 -// the system's refusal of an offer; PUGL's Windows view has none (a drop there comes alone, taken or not)
@@ -252,3 +348,78 @@ index f4412da..d3922d1 100644
  	puglRejectOffer(w->view, &offer, 0, 0, w->width, w->height);
  #endif
  }
+@@ -363,6 +416,9 @@ PuglStatus handle_event(qdom_window_t *w, const PuglEvent &e)
+ 	case PUGL_REALIZE:
+ 		w->realized = true;
+ 		w->scale = puglGetScaleFactor(w->view);
++#ifdef __APPLE__
++		say(w, "pugl: realized, scale %g, %ux%u px", w->scale, w->width, w->height);
++#endif
+ 		break;
+ 	case PUGL_UNREALIZE:
+ 		// the context is current
+@@ -374,11 +430,27 @@ PuglStatus handle_event(qdom_window_t *w, const PuglEvent &e)
+ 		w->width = e.configure.width;
+ 		w->height = e.configure.height;
+ 		w->scale = puglGetScaleFactor(w->view);
++#ifdef __APPLE__
++		if (worth_saying(++w->configures))
++			say(w, "pugl: configure #%lu at %d,%d %ux%u px, scale %g, style 0x%x", w->configures, int(e.configure.x),
++				int(e.configure.y), unsigned(e.configure.width), unsigned(e.configure.height), w->scale,
++				unsigned(e.configure.style));
++#endif
+ 		break;
+ 	case PUGL_UPDATE:
++#ifdef __APPLE__
++		if (worth_saying(++w->updates) && w->updates <= 1000)
++			say(w, "pugl: update #%lu", w->updates);
++#endif
+ 		frame(w);
+ 		break;
+ 	case PUGL_EXPOSE:
++#ifdef __APPLE__
++		if (worth_saying(++w->exposes))
++			say(w, "pugl: expose #%lu at %d,%d %ux%u, view %ux%u px, document %s", w->exposes, int(e.expose.x),
++				int(e.expose.y), unsigned(e.expose.width), unsigned(e.expose.height), w->width, w->height,
++				w->dom ? "attached" : "NONE");
++#endif
+ 		expose(w);
+ 		if (w->own && !w->asked)
+ 		{
+@@ -580,11 +652,36 @@ void qdom_window_attach(qdom_window_t *w, qdom_t *dom)
+ 
+ bool qdom_window_show(qdom_window_t *w)
+ {
++#ifdef __APPLE__
++	if (!w->realized)
++	{
++		const PuglStatus st = puglRealize(w->view);
++		say(w, "pugl: puglRealize %s (%d)", puglStrerror(st), int(st));
++		if (st != PUGL_SUCCESS)
++			return false;
++	}
++	// a view in a host's window is shown in it, the host's window left as the host has it
++	const PuglStatus st = puglShow(w->view, w->own ? PUGL_SHOW_RAISE : PUGL_SHOW_PASSIVE);
++	say(w, "pugl: puglShow %s (%d), visible %d", puglStrerror(st), int(st), int(puglGetVisible(w->view)));
++	return st == PUGL_SUCCESS;
++#else
+ 	if (!w->realized && puglRealize(w->view) != PUGL_SUCCESS)
+ 		return false;
+ 	return puglShow(w->view, PUGL_SHOW_RAISE) == PUGL_SUCCESS;
++#endif
+ }
+ 
++#ifdef __APPLE__
++void qdom_window_trace(qdom_window_t *w, void (*line)(void *ctx, const char *text), void *ctx, bool magenta)
++{
++	w->trace = line;
++	w->trace_ctx = ctx;
++	w->magenta = magenta;
++	if (w->realized)
++		puglObscureView(w->view);
++}
++#endif
++
+ void qdom_window_update(qdom_window_t *w, double timeout)
+ {
+ 	puglUpdate(w->world, timeout);

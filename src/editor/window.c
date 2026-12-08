@@ -487,6 +487,18 @@ double editor_window_scale(const editor_window_t *w)
 	return scale > 0 ? scale : 1;
 }
 
+#ifdef __APPLE__
+void editor_window_trace(editor_window_t *w, void (*line)(void *ctx, const char *text), void *ctx, bool magenta)
+{
+	qdom_window_trace(w->win, line, ctx, magenta);
+}
+
+uintptr_t editor_window_native(const editor_window_t *w)
+{
+	return qdom_window_native(w->win);
+}
+#endif
+
 void editor_window_size(const editor_window_t *w, int *width, int *height)
 {
 	int pw, ph;

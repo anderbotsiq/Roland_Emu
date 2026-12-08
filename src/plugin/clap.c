@@ -34,6 +34,7 @@
 
 #ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
+#include "editor/mac_view.h"
 #endif
 
 #define URL "https://github.com/superctr/sound-carcass"
@@ -202,6 +203,8 @@ typedef struct instance
 	bool timer_on;
 #ifdef __APPLE__
 	CFRunLoopTimerRef own_timer;   /* the main run loop's, where the host has no timers */
+	unsigned serial;               /* the instance's number in the log */
+	unsigned long ticks;           /* the window's timer ticks, for the log */
 #endif
 	struct timespec t0;
 	double ready_at, now;
@@ -222,6 +225,51 @@ static void logf_(instance_t *in, clap_log_severity severity, const char *fmt, .
 	else
 		fprintf(stderr, "scemu: %s\n", msg);
 }
+
+#ifdef __APPLE__
+#ifndef SCEMU_VERSION_TEXT
+#define SCEMU_VERSION_TEXT "?"
+#endif
+/* the window's doings to ~/Library/Logs/SoundCarcass/plugin.log, the instance named in each line (a test build's: on
+ * unless SCEMU_PLUGIN_LOG=0) */
+static unsigned mac_serial(instance_t *in)
+{
+	static _Atomic unsigned next;
+	if (!in->serial)
+		in->serial = atomic_fetch_add(&next, 1) + 1;
+	return in->serial;
+}
+
+#define MACLOG(in, ...) mac_log_line((in), __VA_ARGS__)
+__attribute__((format(printf, 2, 3))) static void mac_log_line(instance_t *in, const char *fmt, ...)
+{
+	char msg[1536];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(msg, sizeof msg, fmt, ap);
+	va_end(ap);
+	scemu_mac_log("%s #%u: %s", in->info ? in->info->title : "?", mac_serial(in), msg);
+}
+
+static void mac_log_view(instance_t *in, const char *when)
+{
+	char text[1536];
+	if (!in->window)
+	{
+		MACLOG(in, "%s: no window", when);
+		return;
+	}
+	scemu_mac_view_describe(editor_window_native(in->window), text, sizeof text);
+	MACLOG(in, "%s: %s", when, text);
+}
+
+static void mac_trace(void *ctx, const char *line)
+{
+	MACLOG((instance_t *)ctx, "%s", line);
+}
+#else
+#define MACLOG(in, ...) ((void)(in))
+#endif
 
 static void dirty(instance_t *in)
 {
@@ -2007,8 +2055,15 @@ static bool window_open(instance_t *in)
 	if (!in->window)
 	{
 		logf_(in, CLAP_LOG_WARNING, "%s: no window: %s", in->info->title, err);
+		MACLOG(in, "editor window NOT made: %s", err);
 		return false;
 	}
+#ifdef __APPLE__
+	const bool magenta = scemu_mac_gui_debug();
+	editor_window_trace(in->window, mac_trace, in, magenta);
+	MACLOG(in, "editor window made, parent %p, %ux%u, scale %g, magenta test %s", (void *)in->parent, in->width,
+	       in->height, editor_window_scale(in->window), magenta ? "ON" : "off");
+#endif
 	set_window_size(in);
 	return true;
 }
@@ -2066,6 +2121,14 @@ static void on_timer(const clap_plugin_t *plugin, clap_id timer_id)
 	in->now = live ? in->ready_at + 1000.0 * (double)atomic_load(&in->mframes) / in->rate : wall;
 	editor_window_advance(in->window, in->now);
 	editor_window_pump(in->window, 0);
+#ifdef __APPLE__
+	if (++in->ticks == 1 || in->ticks == 10 || in->ticks == 60 || in->ticks % 1000 == 0)
+	{
+		char when[64];
+		snprintf(when, sizeof when, "timer tick %lu", in->ticks);
+		mac_log_view(in, when);
+	}
+#endif
 	if (editor_window_closed(in->window) && in->host_gui && in->host_gui->closed)
 		in->host_gui->closed(in->host, false);
 }
@@ -2097,7 +2160,9 @@ static bool own_timer_start(instance_t *in)
 
 static bool gui_is_api_supported(const clap_plugin_t *plugin, const char *api, bool is_floating)
 {
-	return !strcmp(api, WINDOW_API);
+	const bool ok = !strcmp(api, WINDOW_API);
+	MACLOG((instance_t *)plugin->plugin_data, "gui.is_api_supported(%s, floating %d) -> %d", api, (int)is_floating, (int)ok);
+	return ok;
 }
 
 static bool gui_get_preferred_api(const clap_plugin_t *plugin, const char **api, bool *is_floating)
@@ -2119,6 +2184,11 @@ static bool gui_create(const clap_plugin_t *plugin, const char *api, bool is_flo
 		return false;
 	}
 #endif
+#ifdef __APPLE__
+	MACLOG(in, "gui.create(%s, floating %d), SoundCarcass %s, host %s %s (%s)", api, (int)is_floating, SCEMU_VERSION_TEXT,
+	       in->host->name ? in->host->name : "?", in->host->version ? in->host->version : "?",
+	       in->host->vendor ? in->host->vendor : "?");
+#endif
 	in->gui = true;
 	in->floating = is_floating;
 	in->parent = 0;
@@ -2139,12 +2209,16 @@ static bool gui_create(const clap_plugin_t *plugin, const char *api, bool is_flo
 #endif
 	if (!in->timer_on)
 		logf_(in, CLAP_LOG_WARNING, "%s: the host gave no timer: the window will not move", in->info->title);
+#ifdef __APPLE__
+	MACLOG(in, "gui.create -> 1, timer %s", !in->timer_on ? "NONE" : in->own_timer ? "own (main run loop)" : "host's");
+#endif
 	return true;
 }
 
 static void gui_destroy(const clap_plugin_t *plugin)
 {
 	instance_t *in = plugin->plugin_data;
+	MACLOG(in, "gui.destroy");
 #ifdef __APPLE__
 	if (in->own_timer)
 	{
@@ -2166,7 +2240,7 @@ static bool gui_set_scale(const clap_plugin_t *plugin, double scale)
 	instance_t *in = plugin->plugin_data;
 #ifdef __APPLE__
 	/* Cocoa's hosts size in points; the view's backing scale is the system's own */
-	(void)in;
+	MACLOG(in, "gui.set_scale(%g) -> 0", scale);
 	return false;
 #else
 	if (scale <= 0)
@@ -2194,6 +2268,7 @@ static bool gui_get_size(const clap_plugin_t *plugin, uint32_t *width, uint32_t 
 	}
 	*width = in->width;
 	*height = in->height;
+	MACLOG(in, "gui.get_size -> %ux%u", *width, *height);
 	return true;
 }
 
@@ -2217,12 +2292,14 @@ static bool gui_adjust_size(const clap_plugin_t *plugin, uint32_t *width, uint32
 		*width = min_w;
 	if (*height < min_h)
 		*height = min_h;
+	MACLOG(in, "gui.adjust_size -> %ux%u", *width, *height);
 	return true;
 }
 
 static bool gui_set_size(const clap_plugin_t *plugin, uint32_t width, uint32_t height)
 {
 	instance_t *in = plugin->plugin_data;
+	MACLOG(in, "gui.set_size(%ux%u)", width, height);
 	if (!in->gui)
 		return false;
 	in->width = width;
@@ -2235,6 +2312,9 @@ static bool gui_set_size(const clap_plugin_t *plugin, uint32_t width, uint32_t h
 static bool gui_set_parent(const clap_plugin_t *plugin, const clap_window_t *window)
 {
 	instance_t *in = plugin->plugin_data;
+#ifdef __APPLE__
+	MACLOG(in, "gui.set_parent(%s, %p), window already %s", window->api, window->cocoa, in->window ? "THERE" : "none");
+#endif
 	if (!in->gui || strcmp(window->api, WINDOW_API) || in->window)
 		return false;
 #ifdef _WIN32
@@ -2244,24 +2324,45 @@ static bool gui_set_parent(const clap_plugin_t *plugin, const clap_window_t *win
 #else
 	in->parent = (uintptr_t)window->x11;
 #endif
+#ifdef __APPLE__
+	const bool ok = window_open(in);
+	mac_log_view(in, ok ? "gui.set_parent -> 1" : "gui.set_parent -> 0");
+	return ok;
+#else
 	return window_open(in);
+#endif
 }
 
-static bool gui_set_transient(const clap_plugin_t *plugin, const clap_window_t *window) { return false; }
+static bool gui_set_transient(const clap_plugin_t *plugin, const clap_window_t *window)
+{
+	MACLOG((instance_t *)plugin->plugin_data, "gui.set_transient -> 0");
+	return false;
+}
 
-static void gui_suggest_title(const clap_plugin_t *plugin, const char *title) {}
+static void gui_suggest_title(const clap_plugin_t *plugin, const char *title)
+{
+	MACLOG((instance_t *)plugin->plugin_data, "gui.suggest_title(%s)", title ? title : "");
+}
 
 static bool gui_show(const clap_plugin_t *plugin)
 {
 	instance_t *in = plugin->plugin_data;
+#ifdef __APPLE__
+	MACLOG(in, "gui.show");
+	const bool ok = in->gui && window_open(in) && editor_window_show(in->window);
+	mac_log_view(in, ok ? "gui.show -> 1" : "gui.show -> 0");
+	return ok;
+#else
 	if (!in->gui || !window_open(in))
 		return false;
 	return editor_window_show(in->window);
+#endif
 }
 
 static bool gui_hide(const clap_plugin_t *plugin)
 {
 	instance_t *in = plugin->plugin_data;
+	MACLOG(in, "gui.hide");
 	return in->gui;
 }
 

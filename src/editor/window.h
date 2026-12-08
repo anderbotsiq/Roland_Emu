@@ -32,6 +32,12 @@ void editor_window_size(const editor_window_t *w, int *width, int *height);
 void editor_window_pixels(const editor_window_t *w, int *width, int *height);
 /* the system's device pixels per page pixel (a Retina display's 2) */
 double editor_window_scale(const editor_window_t *w);
+#ifdef __APPLE__
+/* the view's doings a line each to p line (see qdom_window_trace), the background magenta before the page with
+ * p magenta; its native view (an NSView) */
+void editor_window_trace(editor_window_t *w, void (*line)(void *ctx, const char *text), void *ctx, bool magenta);
+uintptr_t editor_window_native(const editor_window_t *w);
+#endif
 void editor_window_set_pixels(editor_window_t *w, int width, int height);
 /* what the editor keeps between sessions as it holds it now, with the ops' kept (NULL without) */
 const char *editor_window_kept(const editor_window_t *w);
