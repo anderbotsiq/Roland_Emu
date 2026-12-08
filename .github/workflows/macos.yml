@@ -65,7 +65,7 @@ jobs:
           for b in dist/CLAP/*.clap; do echo "== $b"; plutil -p "$b/Contents/Info.plist"; nm -gU "$b"/Contents/MacOS/*; done
           ls -la dist
 
-      - name: clap-validator (sem ROMs: o plugin carrega mudo)
+      - name: "clap-validator (sem ROMs, o plugin carrega mudo)"
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
