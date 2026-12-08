@@ -20,7 +20,7 @@ jobs:
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 2G
-      ARCHS: ${{ vars.SCEMU_ARCHS || 'arm64' }}
+      ARCHS: ${{ vars.SCEMU_ARCHS || 'arm64;x86_64' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -117,6 +117,16 @@ jobs:
             auval -strict -v aumu $sub ScEm || fail=1
             echo "::endgroup::"
           done
+          exit $fail
+
+      - name: "Intel x86_64 via Rosetta (informativo)"
+        continue-on-error: true
+        run: |
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then echo "sem Rosetta neste runner"; exit 0; fi
+          V=$(find "$RUNNER_TEMP/clap-validator" -type f -name clap-validator | head -1)
+          fail=0
+          for b in dist/Roland_Emu/CLAP/*.clap; do arch -x86_64 "$V" validate --in-process "$b" || fail=1; done
+          for sub in X308 X508 FA76; do arch -x86_64 auval -v aumu $sub ScEm > "$RUNNER_TEMP/auval-x86-$sub.txt" 2>&1 && echo "auval x86_64 $sub ok" || { fail=1; tail -30 "$RUNNER_TEMP/auval-x86-$sub.txt"; }; done
           exit $fail
 
       - name: pluginval (VST3)

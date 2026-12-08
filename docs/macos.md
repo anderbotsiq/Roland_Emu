@@ -1,0 +1,151 @@
+# SoundCarcass no macOS — XV-3080, XV-5080 e Fantom FA-76
+
+Esta é a versão para Mac do [sound-carcass](https://github.com/superctr/sound-carcass) (scemu), de Ian Karlsson
+(superctr). O firmware original de cada aparelho roda numa CPU SH-2 emulada, junto com os chips de som XV — por isso
+o som é o do aparelho, e por isso **você precisa das ROMs dele** (não vêm junto, veja abaixo).
+
+São três instrumentos, cada um em três formatos:
+
+| Instrumento | CLAP | VST3 | AU (tipo / subtipo / fabricante) |
+|---|---|---|---|
+| SoundCarcass XV-3080 | `SoundCarcass XV-3080.clap` | `SoundCarcass XV-3080.vst3` | `aumu` / `X308` / `ScEm` |
+| SoundCarcass XV-5080 | `SoundCarcass XV-5080.clap` | `SoundCarcass XV-5080.vst3` | `aumu` / `X508` / `ScEm` |
+| SoundCarcass Fantom FA-76 | `SoundCarcass Fantom FA-76.clap` | `SoundCarcass Fantom FA-76.vst3` | `aumu` / `FA76` / `ScEm` |
+
+No DAW o fabricante aparece como **SoundCarcass Mac**. Os ids são `com.anderbotsiq.scemu.xv3080`, `...xv5080` e
+`...fantom` (os bundles levam `.clap`, `.vst3` ou `.auv2` no fim do identificador).
+
+Também vêm o **scgui.app** (o player sozinho, sem DAW, com placa de som e MIDI do Mac) e o `scemu-cli` (renderiza
+MIDI em WAV pela linha de comando).
+
+Requisitos: macOS 11 (Big Sur) ou mais novo, Mac com Apple Silicon (M1, M2, ...) ou Intel.
+
+## Baixar
+
+- **Versão publicada:** página *Releases* do repositório → baixe `Roland_Emu-<versão>.zip`.
+- **Build mais recente:** aba *Actions* → workflow **macOS** → a execução mais recente com ✓ verde → no fim da página,
+  em *Artifacts*, baixe `Roland_Emu-<commit>`. (É preciso estar logado no GitHub. Esse download vem como um zip
+  *dentro* de outro zip: abra os dois.)
+
+No Finder, dê dois cliques no zip: aparece a pasta **Roland_Emu**.
+
+## Instalar
+
+1. Abra o **Terminal** (Aplicativos › Utilitários › Terminal).
+2. Digite `bash ` (com um espaço no fim), **arraste o arquivo `install-macos.sh`** da pasta Roland_Emu para a janela
+   do Terminal e aperte Enter. Fica assim:
+
+   ```
+   bash /Users/voce/Downloads/Roland_Emu/install-macos.sh
+   ```
+
+O script copia os plugins para a sua pasta de usuário (sem pedir senha), tira a "quarentena" que o macOS põe em
+arquivos baixados, refaz a assinatura local e avisa o sistema que há AUs novos:
+
+| Formato | Vai para |
+|---|---|
+| CLAP | `~/Library/Audio/Plug-Ins/CLAP/` |
+| VST3 | `~/Library/Audio/Plug-Ins/VST3/` |
+| AU | `~/Library/Audio/Plug-Ins/Components/` |
+| scgui.app | `~/Applications/` |
+
+Para remover: `bash install-macos.sh --remove`.
+
+> Por que um script? Os plugins não são assinados com um certificado pago da Apple. Sem tirar a quarentena, o macOS
+> diz que o plugin "está danificado" ou simplesmente não o carrega. O script faz isso só nos arquivos deste pacote.
+
+## ROMs
+
+As ROMs **não** vêm no pacote nem no repositório. Elas são reconhecidas **pelo conteúdo (CRC)**, não pelo nome do
+arquivo: pode ser zip do MAME ou arquivos soltos. Coloque-as em **`~/.mame/roms`** (o instalador cria a pasta;
+`open ~/.mame/roms` no Terminal abre no Finder), ou escolha outra pasta no plugin em **MACHINE › ROM SETS**.
+
+| Aparelho | Programa | CPU ROM | Ondas (as três máquinas usam as mesmas) |
+|---|---|---|---|
+| XV-3080 | program flash 1.11 (`4d5b2473`) | IC3 (`b9f76b27`) | IC26 `528aad5b` + IC29 `17163f60` |
+| XV-5080 | program flash 1.30 (`598f5c14`) ou 1.28 (`91da248e`) | IC3 (`f749a5bd`) | idem |
+| Fantom | program flash 1.20 (`318821c0`) ou 1.18 (`f9fae390`) | — | idem |
+
+As ondas também podem ser **um arquivo único de 32 MiB já "descrambled"** (`34e32c1a`) — é o que os plugins XV do
+Roland Cloud trazem, e o `xv3080rom_ver001.bin` do MAME. Detalhes em [roms.md](roms.md).
+
+Sem ROMs o plugin abre, mostra o que está faltando na página MACHINE e fica mudo — é o esperado.
+
+## Usar no DAW
+
+- **Logic Pro / GarageBand:** só AU. Logic › Configurações › Plug-in Manager mostra se o AU passou na validação;
+  se aparecer "falhou", use *Reset & Rescan Selection*.
+- **Reaper:** CLAP, VST3 ou AU (prefira o CLAP).
+- **Ableton Live:** VST3 ou AU (ative "Use Audio Units" / "VST3 System Folders" nas preferências de Plug-ins).
+- **Bitwig:** CLAP.
+
+A janela do plugin é o editor completo do scgui. A primeira inicialização do aparelho demora alguns segundos (o
+firmware dá boot como no hardware real).
+
+**Saídas:** o par estéreo principal (OUTPUT A) sempre existe; as demais saídas do aparelho aparecem como barramentos
+estéreo auxiliares, no AU, no VST3 e no CLAP:
+
+| Instrumento | Barramentos |
+|---|---|
+| XV-3080 | OUTPUT A (MIX), B, C |
+| XV-5080 | OUTPUT A (MIX), B, C, D |
+| Fantom FA-76 | OUTPUT A, B |
+
+Em DAWs que só usam a saída principal, tudo o que o aparelho manda para a mix sai por ela.
+
+**MIDI:** notas, CCs, program change e SysEx entram pelos três formatos. Se o DAW entrega SysEx a um plugin AU ou
+VST3 depende do DAW (o Logic, por exemplo, filtra SysEx em muitas situações). Para SysEx confiável (editores
+externos, dumps), use o **CLAP** ou o **scgui.app** com uma porta MIDI.
+
+## JIT × interpretador
+
+Para ser rápido, o emulador gera código de máquina em tempo real (JIT). O macOS só permite isso a programas com a
+permissão `com.apple.security.cs.allow-jit` (ou sem o "Hardened Runtime"). Os DAWs comuns permitem.
+
+Se o DAW **não** permitir:
+
+- o plugin percebe sozinho e passa a CPU SH-2 para o **interpretador** (bem mais lento), e registra um aviso no log
+  do DAW;
+- **mas o DSP de efeitos/mixagem do XV só existe em versão JIT**: sem JIT o XV-3080/XV-5080/Fantom ficam **mudos**.
+  A página MACHINE › CPU mostra *"This host does not let the plugin make code (JIT)"* nesse caso. A solução é usar
+  outro DAW (ou o scgui.app).
+
+Você também pode forçar o interpretador (para testes) na página **MACHINE › CPU** (opção salva no projeto) ou
+abrindo o DAW com a variável de ambiente `SCEMU_SH2_INTERPRETER=1`.
+
+## Problemas conhecidos
+
+- **"Não pode ser aberto porque o desenvolvedor não pode ser verificado" / "está danificado":** rode o
+  `install-macos.sh` de novo (ele tira a quarentena). Para o scgui.app: clique com o botão direito › Abrir.
+- **O DAW não lista os AUs:** rode `killall -9 AudioComponentRegistrar` no Terminal e reabra o DAW. No Terminal,
+  `auval -a | grep ScEm` deve listar os três.
+- **Mac Intel:** o pacote é Universal (Apple Silicon + Intel). O JIT funciona nos dois; ainda assim o teste real em
+  Intel é menos frequente que em Apple Silicon.
+- **Arrastar arquivos para a janela:** funciona, mas o realce de "aceito/recusado" durante o arraste pode não
+  acompanhar o cursor no Mac.
+- **Travou ou fechou sozinho:** abra o app **Console** › *Relatórios de Falhas* (Crash Reports), procure pelo nome
+  do DAW ou "SoundCarcass" e mande o relatório.
+
+## Compilar (para desenvolvedores)
+
+O CI do GitHub (`.github/workflows/macos.yml`) compila tudo num runner macOS. Localmente, num Mac com Xcode
+Command Line Tools, CMake e Ninja:
+
+```
+git clone --recursive https://github.com/anderbotsiq/Roland_Emu
+cd Roland_Emu
+bash scripts/bootstrap-macos.sh        # aplica patches/ nos submódulos (idempotente)
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+cmake --build build
+```
+
+Os bundles saem em `build/plugins/`. O clap-wrapper (v0.18.0), o VST3 SDK e o AudioUnitSDK são baixados na
+configuração; `-DSCEMU_MAC_WRAPPERS=OFF` gera só os CLAPs, sem baixar nada. `SCEMU_MAC_MODELS` escolhe os modelos.
+
+## Créditos e licenças
+
+sound-carcass/scemu: © Ian Karlsson (superctr), licença BSD-3-Clause (arquivo `LICENSE`). A camada macOS deste
+repositório segue a mesma licença. A página ABOUT do plugin lista todas as bibliotecas incluídas e suas licenças,
+entre elas [clap-wrapper](https://github.com/free-audio/clap-wrapper) (MIT), o VST3 SDK da Steinberg (MIT) e o
+AudioUnitSDK da Apple (Apache 2.0). VST é marca registrada da Steinberg Media Technologies GmbH. Roland, XV-3080,
+XV-5080 e Fantom são marcas da Roland Corporation; este projeto não tem relação com a Roland.
