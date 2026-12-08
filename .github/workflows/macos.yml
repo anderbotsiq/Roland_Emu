@@ -71,7 +71,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/clap-validator"
           gh release download -R free-audio/clap-validator -p '*macos-universal.zip' -D "$RUNNER_TEMP/clap-validator"
-          (cd "$RUNNER_TEMP/clap-validator" && unzip -o -q *.zip && ls -R)
+          (cd "$RUNNER_TEMP/clap-validator" && unzip -o -q *.zip && for t in *.tar.gz; do tar xzf "$t"; done && ls -R)
           V=$(find "$RUNNER_TEMP/clap-validator" -type f -name clap-validator | head -1)
           chmod +x "$V"
           for b in dist/CLAP/*.clap; do
