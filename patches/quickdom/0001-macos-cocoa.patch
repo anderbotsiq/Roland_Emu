@@ -49,22 +49,23 @@ index 322cd03..603c104 100644
  	endif()
  	target_compile_options(quickdom_pugl PRIVATE ${QUICKDOM_WARNINGS})
 diff --git a/src/css/values.cpp b/src/css/values.cpp
-index 99f170b..0450e7a 100644
+index 99f170b..900b4ae 100644
 --- a/src/css/values.cpp
 +++ b/src/css/values.cpp
-@@ -5,6 +5,11 @@
+@@ -5,6 +5,12 @@
  #include <charconv>
  #include <cmath>
  #include <cstring>
 +#if defined(__APPLE__)
 +#include <cstdlib>
 +#include <string>
++#include <cstdio>
 +#include <xlocale.h>
 +#endif
  
  namespace qdom
  {
-@@ -73,7 +78,14 @@ double to_double(std::string_view s)
+@@ -73,7 +79,14 @@ double to_double(std::string_view s)
  	if (!s.empty() && s[0] == '+')
  		s.remove_prefix(1);
  	double v = 0;
@@ -79,6 +80,27 @@ index 99f170b..0450e7a 100644
  	return v;
  }
  
+@@ -578,8 +591,20 @@ std::string format_number(double v)
+ 	if (std::floor(v) == v && std::fabs(v) < 1e15)
+ 		return std::to_string((long long)v);
+ 	char buf[64];
++#if defined(__APPLE__)
++	// to_chars writes no double before macOS 13.3: the shortest of %.15g to %.17g that reads back the same, in the
++	// C locale
++	for (int digits = 15; digits <= 17; digits++)
++	{
++		snprintf_l(buf, sizeof(buf), LC_C_LOCALE, "%.*g", digits, v);
++		if (strtod_l(buf, nullptr, LC_C_LOCALE) == v)
++			break;
++	}
++	return std::string(buf);
++#else
+ 	auto r = std::to_chars(buf, buf + sizeof(buf), v);
+ 	return std::string(buf, r.ptr);
++#endif
+ }
+ 
+ std::string serialize(const Length &l)
 diff --git a/src/gl/api.h b/src/gl/api.h
 index 39178dc..503d034 100644
 --- a/src/gl/api.h
