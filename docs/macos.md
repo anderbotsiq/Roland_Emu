@@ -20,9 +20,25 @@ MIDI em WAV pela linha de comando).
 
 Requisitos: macOS 11 (Big Sur) ou mais novo, Mac com Apple Silicon (M1, M2, ...) ou Intel.
 
+## Testado
+
+Num Mac de verdade (MacBook Air M3, Ableton Live 12.4.16), com as ROMs do **XV-3080**:
+
+- **scgui.app:** o XV-3080 dá boot; painel e som OK.
+- **Plugin XV-3080 AU:** painel completo e som OK.
+- **Plugin XV-3080 VST3:** painel e som OK (no Live, depois de ligar "Use VST3 Plug-In System Folders", veja abaixo).
+- **Projeto:** salvar, fechar o Live e reabrir volta com o patch escolhido.
+- **Exportar áudio (render):** OK.
+- **Duas instâncias ao mesmo tempo:** OK.
+- **Janela do plugin:** fechar e reabrir funciona.
+
+**XV-5080 e Fantom FA-76:** compilam e passam na validação automática (clap-validator, auval, pluginval), mas
+**ainda não foram testados com ROMs reais**.
+
 ## Baixar
 
-- **Versão publicada:** página *Releases* do repositório → baixe `Roland_Emu-<versão>.zip`.
+- **Versão publicada:** página *Releases* do repositório → baixe `Roland_Emu-<versão>.zip`. (O
+  `Roland_Emu-dSYM-...zip` ao lado traz só os símbolos para analisar travamentos: não é preciso para usar.)
 - **Build mais recente:** aba *Actions* → workflow **macOS** → a execução mais recente com ✓ verde → no fim da página,
   em *Artifacts*, baixe `Roland_Emu-<commit>`. (É preciso estar logado no GitHub. Esse download vem como um zip
   *dentro* de outro zip: abra os dois.)
@@ -76,7 +92,8 @@ Sem ROMs o plugin abre, mostra o que está faltando na página MACHINE e fica mu
 - **Logic Pro / GarageBand:** só AU. Logic › Configurações › Plug-in Manager mostra se o AU passou na validação;
   se aparecer "falhou", use *Reset & Rescan Selection*.
 - **Reaper:** CLAP, VST3 ou AU (prefira o CLAP).
-- **Ableton Live:** VST3 ou AU (ative "Use Audio Units" / "VST3 System Folders" nas preferências de Plug-ins).
+- **Ableton Live:** AU ou VST3. Em Settings › Plug-Ins, ligue **"Use Audio Units"** para o AU. Para o VST3
+  aparecer, ligue **"Use VST3 Plug-In System Folders"** e clique em **Rescan**.
 - **Bitwig:** CLAP.
 
 A janela do plugin é o editor completo do scgui. A primeira inicialização do aparelho demora alguns segundos (o
@@ -126,17 +143,49 @@ abrindo o DAW com a variável de ambiente `SCEMU_SH2_INTERPRETER=1`.
 - **Travou ou fechou sozinho:** abra o app **Console** › *Relatórios de Falhas* (Crash Reports), procure pelo nome
   do DAW ou "SoundCarcass" e mande o relatório.
 
-## Diagnóstico da janela do plugin
+## Solução de problemas da janela do plugin
 
-Nesta versão de teste o plugin grava um log da janela em `~/Library/Logs/SoundCarcass/plugin.log`: cada pedido
-do DAW (criar, tamanho, mostrar), onde a view está na janela do DAW, e os primeiros desenhos do OpenGL. Para
-abrir a pasta, rode no Terminal:
+**Onde fica o log.** O plugin grava um log curto em `~/Library/Logs/SoundCarcass/plugin.log`. Ele traz a versão, o
+DAW, o modo de apresentação escolhido e por quê, e as falhas (OpenGL, ROMs, troca forçada de modo). Quando passa de
+1 MB, o arquivo vira `plugin.log.1` e começa outro. Para abrir a pasta, rode no Terminal:
 
 ```
 open ~/Library/Logs/SoundCarcass
 ```
 
-**Teste de cor** (janela vazia/cinza): crie o arquivo `debug-gui` e reabra o plugin:
+**Log detalhado** (cada pedido do DAW, onde a view está na janela, os desenhos do OpenGL). Crie o arquivo
+`debug-log` e reabra a janela do plugin:
+
+```
+touch ~/Library/Logs/SoundCarcass/debug-log
+```
+
+Para voltar ao log curto: `rm ~/Library/Logs/SoundCarcass/debug-log`. A variável de ambiente `SCEMU_GUI_DEBUG=1`
+faz o mesmo. Para desligar o log de vez, rode o DAW com `SCEMU_PLUGIN_LOG=0`.
+
+**Janela vazia (cinza ou branca): o modo de apresentação.** É como o painel chega à tela dentro do DAW. Há três:
+
+- `classic`: o caminho do scgui (NSOpenGLView com troca de buffer). Foi o que funcionou no M3 com o Live.
+- `layer`: uma camada OpenGL própria (CAOpenGLLayer).
+- `blit`: desenha fora da tela e mostra como imagem. É mais pesado (até 30 quadros/s), mas não depende de como o DAW
+  mostra o OpenGL.
+
+Sem escolha, o plugin decide sozinho: `classic` quando nenhuma view acima dele usa camada (o caso do Live), `layer`
+quando alguma usa. Se a janela ficar vazia num DAW, force um modo de cada vez, gravando o nome no arquivo
+`gui-mode`, e feche e reabra a janela do plugin:
+
+```
+echo layer > ~/Library/Logs/SoundCarcass/gui-mode
+```
+
+```
+echo blit > ~/Library/Logs/SoundCarcass/gui-mode
+```
+
+Para voltar ao automático: `rm ~/Library/Logs/SoundCarcass/gui-mode`. A variável `SCEMU_GUI_MODE` (`classic`,
+`layer` ou `blit`) faz o mesmo.
+
+**Teste de cor.** Crie o arquivo `debug-gui` e reabra o plugin:
 
 ```
 touch ~/Library/Logs/SoundCarcass/debug-gui
@@ -146,23 +195,6 @@ touch ~/Library/Logs/SoundCarcass/debug-gui
 - janela **cinza**: nenhum desenho chega à view.
 
 Para desligar o teste: `rm ~/Library/Logs/SoundCarcass/debug-gui`.
-
-**Modo de apresentação** (como o painel chega à tela dentro do DAW). Há três:
-
-- `classic`: o caminho do scgui (NSOpenGLView com troca de buffer);
-- `layer`: uma camada OpenGL própria (CAOpenGLLayer);
-- `blit`: desenha fora da tela e mostra como imagem (mais pesado, até 30 quadros/s, funciona em qualquer host).
-
-Sem escolha, o plugin decide sozinho: `classic` quando nenhuma view acima dele usa camada (o caso do Live), `layer`
-quando alguma usa. Para forçar um modo, grave o nome dele no arquivo `gui-mode` e reabra a janela do plugin:
-
-```
-echo layer > ~/Library/Logs/SoundCarcass/gui-mode
-```
-
-Para voltar ao automático: `rm ~/Library/Logs/SoundCarcass/gui-mode`. O `plugin.log` diz qual modo foi usado e
-por quê. Para desligar o log, rode o DAW com
-`SCEMU_PLUGIN_LOG=0`.
 
 ## Compilar (para desenvolvedores)
 
@@ -177,7 +209,8 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTUR
 cmake --build build
 ```
 
-Os bundles saem em `build/plugins/`. O clap-wrapper (v0.18.0), o VST3 SDK e o AudioUnitSDK são baixados na
+Os bundles saem em `build/plugins/`. A Release do CI compila com `-O2 -g`, separa os símbolos com `dsymutil`
+(o zip `Roland_Emu-dSYM`) e tira-os dos binários com `strip -S -x`. O clap-wrapper (v0.18.0), o VST3 SDK e o AudioUnitSDK são baixados na
 configuração; `-DSCEMU_MAC_WRAPPERS=OFF` gera só os CLAPs, sem baixar nada. `SCEMU_MAC_MODELS` escolhe os modelos.
 
 ## Créditos e licenças

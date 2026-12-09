@@ -11,10 +11,16 @@ extern "C" {
 #endif
 
 /* a line, with the time and the process's id before it, to ~/Library/Logs/SoundCarcass/plugin.log (the folder made
- * where it is missing); off with SCEMU_PLUGIN_LOG=0 */
+ * where it is missing); past 1 MB it becomes
+ * plugin.log.1 and another begins; off with SCEMU_PLUGIN_LOG=0 */
 void scemu_mac_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-/* the magenta test asked for: SCEMU_GUI_DEBUG=1, or ~/Library/Logs/SoundCarcass/debug-gui there */
-bool scemu_mac_gui_debug(void);
+/* the detailed log asked for (every call, configure, expose and paint): SCEMU_GUI_DEBUG=1, or
+ * ~/Library/Logs/SoundCarcass/debug-log there; without it the log has what matters alone */
+bool scemu_mac_log_detailed(void);
+/* the magenta test asked for: SCEMU_GUI_MAGENTA=1, or ~/Library/Logs/SoundCarcass/debug-gui there */
+bool scemu_mac_gui_magenta(void);
+/* the host process in words: its name, version, bundle id, the macOS version and the architecture run */
+void scemu_mac_process_describe(char *out, size_t size);
 /* a native view (an NSView) in words: its frame and bounds in points, its first subview's, its superview's and its
  * window's, the window's backing scale, what is hidden and what is layer-backed */
 void scemu_mac_view_describe(uintptr_t view, char *out, size_t size);

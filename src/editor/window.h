@@ -35,7 +35,8 @@ double editor_window_scale(const editor_window_t *w);
 #ifdef __APPLE__
 /* the view's doings a line each to p line (see qdom_window_trace), the background magenta before the page with
  * p magenta; its native view (an NSView) */
-void editor_window_trace(editor_window_t *w, void (*line)(void *ctx, const char *text), void *ctx, bool magenta);
+void editor_window_trace(editor_window_t *w, void (*line)(void *ctx, const char *text), void *ctx, bool magenta,
+                         bool detailed);
 uintptr_t editor_window_native(const editor_window_t *w);
 /* how the view reaches the screen in a host's window, before it is shown (see qdom_window_present) */
 void editor_window_present(editor_window_t *w, int mode);

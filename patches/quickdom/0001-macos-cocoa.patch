@@ -49,10 +49,10 @@ index 322cd03..603c104 100644
  	endif()
  	target_compile_options(quickdom_pugl PRIVATE ${QUICKDOM_WARNINGS})
 diff --git a/include/quickdom/quickdom_pugl.h b/include/quickdom/quickdom_pugl.h
-index d0c3f94..4a03ebe 100644
+index d0c3f94..4ff73e2 100644
 --- a/include/quickdom/quickdom_pugl.h
 +++ b/include/quickdom/quickdom_pugl.h
-@@ -59,6 +59,15 @@ void qdom_window_destroy(qdom_window_t *w);
+@@ -59,6 +59,17 @@ void qdom_window_destroy(qdom_window_t *w);
  void qdom_window_attach(qdom_window_t *w, qdom_t *dom);
  //! The window shown and raised; false when it could not be made.
  bool qdom_window_show(qdom_window_t *w);
@@ -60,10 +60,12 @@ index d0c3f94..4a03ebe 100644
 +//! How the view reaches the screen in a host's window, before it is shown: 0 an NSOpenGLView swapped (as a window of
 +//! its own), 1 a CAOpenGLLayer of its own, 2 drawn off the screen and shown as a picture.
 +void qdom_window_present(qdom_window_t *w, int mode);
-+//! A line to \p line for each of the view's doings worth a log (realized, shown, configured, exposed, the GL context's
-+//! first frame), and with \p magenta the background cleared magenta before the document's paint: a view that draws
-+//! nothing from a document that paints nothing, in a host's window.
-+void qdom_window_trace(qdom_window_t *w, void (*line)(void *ctx, const char *text), void *ctx, bool magenta);
++//! A line to \p line for each failure (the view not realized or shown, its GL context or framebuffer not made, its
++//! presentation not the one asked for) and, with \p detailed, each of its doings worth a log (realized, shown,
++//! configured, exposed, painted, the GL context's first frame); with \p magenta the background cleared magenta before
++//! the document's paint: a view that draws nothing from a document that paints nothing, in a host's window.
++void qdom_window_trace(qdom_window_t *w, void (*line)(void *ctx, const char *text), void *ctx, bool magenta,
++					   bool detailed);
 +#endif
  //! The system's events for up to timeout seconds (0: those waiting), handed to the document; then a frame at the
  //! time of the document's last qdom_advance, drawn when something changed (a hidden window's frames run all the
@@ -255,7 +257,7 @@ index 0000000..a9e2495
 +
 +} // namespace qdom::pugl
 diff --git a/src/pugl/window.cpp b/src/pugl/window.cpp
-index f4412da..ad29a9a 100644
+index f4412da..a69b356 100644
 --- a/src/pugl/window.cpp
 +++ b/src/pugl/window.cpp
 @@ -5,6 +5,7 @@
@@ -279,7 +281,7 @@ index f4412da..ad29a9a 100644
  namespace
  {
  
-@@ -86,6 +93,13 @@ struct qdom_window
+@@ -86,6 +93,15 @@ struct qdom_window
  	bool dragging = false, drag_taken = false;
  	double drag_x = 0, drag_y = 0;
  	std::vector<qdom_child_t *> children;
@@ -288,27 +290,45 @@ index f4412da..ad29a9a 100644
 +	void (*trace)(void *ctx, const char *line) = nullptr;
 +	void *trace_ctx = nullptr;
 +	bool magenta = false;
++	bool detailed = false;  // every doing, or failures alone
++	int asked_mode = 0;     // the presentation asked for (qdom_window_present)
 +	unsigned long exposes = 0, configures = 0, updates = 0, obscures = 0;
 +#endif
  
  	double css(double v) const { return v / (scale > 0 ? scale : 1); }
  };
-@@ -93,6 +107,27 @@ struct qdom_window
+@@ -93,6 +109,43 @@ struct qdom_window
  namespace
  {
  
 +#ifdef __APPLE__
-+// a line to the host's log, where it asked for them
++void vnote(qdom_window_t *w, const char *fmt, va_list ap)
++{
++	char line[512];
++	vsnprintf(line, sizeof(line), fmt, ap);
++	w->trace(w->trace_ctx, line);
++}
++
++// a line to the host's log, where it asked for every doing
 +__attribute__((format(printf, 2, 3))) void say(qdom_window_t *w, const char *fmt, ...)
++{
++	if (!w->trace || !w->detailed)
++		return;
++	va_list ap;
++	va_start(ap, fmt);
++	vnote(w, fmt, ap);
++	va_end(ap);
++}
++
++// a failure to the host's log, asked for every doing or not
++__attribute__((format(printf, 2, 3))) void complain(qdom_window_t *w, const char *fmt, ...)
 +{
 +	if (!w->trace)
 +		return;
-+	char line[512];
 +	va_list ap;
 +	va_start(ap, fmt);
-+	vsnprintf(line, sizeof(line), fmt, ap);
++	vnote(w, fmt, ap);
 +	va_end(ap);
-+	w->trace(w->trace_ctx, line);
 +}
 +
 +// the first few of a run of events, then one in a hundred
@@ -321,7 +341,7 @@ index f4412da..ad29a9a 100644
  void flush_move(qdom_window_t *w)
  {
  	if (!w->moved || !w->dom)
-@@ -201,16 +236,67 @@ void expose(qdom_window_t *w)
+@@ -201,16 +254,70 @@ void expose(qdom_window_t *w)
  	}
  	if (!w->gl)
  		w->gl = qdom_gl_create(w->dom);
@@ -333,9 +353,12 @@ index f4412da..ad29a9a 100644
 +		GLint fb[4] = { 0, 0, 0, 0 };
 +		glGetIntegerv(GL_VIEWPORT, fb);
 +		const unsigned status = w->gl && qdom_gl_load() ? unsigned(glCheckFramebufferStatus(GL_FRAMEBUFFER)) : 0;
-+		say(w, "gl: renderer made %s, GL %s on %s, framebuffer status 0x%x (complete 0x%x), viewport %d,%d %dx%d, "
-+			   "error 0x%x", w->gl ? "yes" : "NO", version ? version : "?", renderer ? renderer : "?", status,
-+			unsigned(GL_FRAMEBUFFER_COMPLETE), fb[0], fb[1], fb[2], fb[3], unsigned(glGetError()));
++		const unsigned error = unsigned(glGetError());
++		// a failure whether every doing is asked for or not
++		auto line = !w->gl || status != unsigned(GL_FRAMEBUFFER_COMPLETE) || error ? complain : say;
++		line(w, "gl: renderer made %s, GL %s on %s, framebuffer status 0x%x (complete 0x%x), viewport %d,%d %dx%d, "
++				"error 0x%x", w->gl ? "yes" : "NO", version ? version : "?", renderer ? renderer : "?", status,
++			 unsigned(GL_FRAMEBUFFER_COMPLETE), fb[0], fb[1], fb[2], fb[3], error);
 +	}
 +	if (w->magenta)
 +	{
@@ -349,7 +372,7 @@ index f4412da..ad29a9a 100644
  	const qdom_commands_t c = qdom_paint(w->dom, true);
  	qdom_gl_draw(w->gl, &c, w->css(w->width), w->css(w->height), w->scale);
 +#ifdef __APPLE__
-+	if (w->trace && (w->exposes <= 3 || w->exposes % 100 == 0))
++	if (w->trace && w->detailed && (w->exposes <= 3 || w->exposes % 100 == 0))
 +	{
 +		// what the paint left in the back buffer, at five places: the panel's colours, or the clear's alone
 +		const int pts[5][2] = { { int(w->width) / 2, int(w->height) / 2 }, { 8, 8 }, { int(w->width) - 8, int(w->height) - 8 },
@@ -391,7 +414,7 @@ index f4412da..ad29a9a 100644
  	puglRejectOffer(w->view, &offer, 0, 0, w->width, w->height);
  #endif
  }
-@@ -313,7 +399,13 @@ void frame(qdom_window_t *w)
+@@ -313,7 +420,13 @@ void frame(qdom_window_t *w)
  	flush_key(w, nullptr);
  	give_viewport(w);
  	if (qdom_frame(w->dom, w->dom->dom->now()) || qdom_needs_paint(w->dom))
@@ -405,7 +428,7 @@ index f4412da..ad29a9a 100644
  	follow(w);
  }
  
-@@ -363,6 +455,9 @@ PuglStatus handle_event(qdom_window_t *w, const PuglEvent &e)
+@@ -363,6 +476,9 @@ PuglStatus handle_event(qdom_window_t *w, const PuglEvent &e)
  	case PUGL_REALIZE:
  		w->realized = true;
  		w->scale = puglGetScaleFactor(w->view);
@@ -415,7 +438,7 @@ index f4412da..ad29a9a 100644
  		break;
  	case PUGL_UNREALIZE:
  		// the context is current
-@@ -374,11 +469,27 @@ PuglStatus handle_event(qdom_window_t *w, const PuglEvent &e)
+@@ -374,11 +490,27 @@ PuglStatus handle_event(qdom_window_t *w, const PuglEvent &e)
  		w->width = e.configure.width;
  		w->height = e.configure.height;
  		w->scale = puglGetScaleFactor(w->view);
@@ -443,7 +466,7 @@ index f4412da..ad29a9a 100644
  		expose(w);
  		if (w->own && !w->asked)
  		{
-@@ -580,10 +691,44 @@ void qdom_window_attach(qdom_window_t *w, qdom_t *dom)
+@@ -580,11 +712,56 @@ void qdom_window_attach(qdom_window_t *w, qdom_t *dom)
  
  bool qdom_window_show(qdom_window_t *w)
  {
@@ -451,16 +474,22 @@ index f4412da..ad29a9a 100644
 +	if (!w->realized)
 +	{
 +		const PuglStatus st = puglRealize(w->view);
-+		say(w, "pugl: puglRealize %s (%d)", puglStrerror(st), int(st));
++		(st == PUGL_SUCCESS ? say : complain)(w, "pugl: puglRealize %s (%d)", puglStrerror(st), int(st));
 +		if (st != PUGL_SUCCESS)
 +			return false;
 +		static const char *const modes[] = { "classic", "layer", "blit" };
 +		const int mode = puglMacGetPresentMode(w->view);
-+		say(w, "pugl: presenting as %s", mode >= 0 && mode < 3 ? modes[mode] : "?");
++		const char *name = mode >= 0 && mode < 3 ? modes[mode] : "?";
++		if (mode != w->asked_mode)
++			complain(w, "pugl: presenting as %s, not %s as asked: its GL context could not be made", name,
++				 w->asked_mode >= 0 && w->asked_mode < 3 ? modes[w->asked_mode] : "?");
++		else
++			say(w, "pugl: presenting as %s", name);
 +	}
 +	// a view in a host's window is shown in it, the host's window left as the host has it
 +	const PuglStatus st = puglShow(w->view, w->own ? PUGL_SHOW_RAISE : PUGL_SHOW_PASSIVE);
-+	say(w, "pugl: puglShow %s (%d), visible %d", puglStrerror(st), int(st), int(puglGetVisible(w->view)));
++	(st == PUGL_SUCCESS ? say : complain)(w, "pugl: puglShow %s (%d), visible %d", puglStrerror(st), int(st),
++									  int(puglGetVisible(w->view)));
 +	return st == PUGL_SUCCESS;
 +#else
  	if (!w->realized && puglRealize(w->view) != PUGL_SUCCESS)
@@ -473,18 +502,24 @@ index f4412da..ad29a9a 100644
 +void qdom_window_present(qdom_window_t *w, int mode)
 +{
 +	if (!w->realized)
++	{
++		w->asked_mode = mode;
 +		puglMacSetPresentMode(w->view, mode);
-+}
-+
-+void qdom_window_trace(qdom_window_t *w, void (*line)(void *ctx, const char *text), void *ctx, bool magenta)
++	}
+ }
+ 
++void qdom_window_trace(qdom_window_t *w, void (*line)(void *ctx, const char *text), void *ctx, bool magenta,
++					   bool detailed)
 +{
 +	w->trace = line;
 +	w->trace_ctx = ctx;
 +	w->magenta = magenta;
++	w->detailed = detailed;
 +	if (w->realized)
 +		puglObscureView(w->view);
- }
++}
 +#endif
- 
++
  void qdom_window_update(qdom_window_t *w, double timeout)
  {
+ 	puglUpdate(w->world, timeout);

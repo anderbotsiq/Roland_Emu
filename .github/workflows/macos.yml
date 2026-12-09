@@ -48,6 +48,10 @@ jobs:
         run: >
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
+          "-DCMAKE_C_FLAGS_RELEASE=-O2 -g -DNDEBUG"
+          "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -g -DNDEBUG"
+          "-DCMAKE_OBJC_FLAGS_RELEASE=-O2 -g -DNDEBUG"
+          "-DCMAKE_OBJCXX_FLAGS_RELEASE=-O2 -g -DNDEBUG"
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           -DCMAKE_OBJC_COMPILER_LAUNCHER=ccache
@@ -76,6 +80,27 @@ jobs:
           cp scripts/install-macos.sh "$D/" || true
           cp docs/macos.md "$D/LEIA-ME.md" || true
           cp LICENSE "$D/LICENSE.txt"
+          set +x
+          # os símbolos de depuração num .dSYM à parte (para ler um relatório de travamento), e os binários sem eles
+          S=dist/Roland_Emu-dSYM
+          mkdir -p "$S"
+          echo "| binário | antes | depois |" > "$RUNNER_TEMP/sizes.md"
+          echo "|---|---:|---:|" >> "$RUNNER_TEMP/sizes.md"
+          { find "$D" -type f -path "*/Contents/MacOS/*"; echo "$D/Apps/scemu-cli"; } | while IFS= read -r f; do
+            case "$f" in
+              *.clap/*|*.vst3/*|*.component/*|*.app/*) b=$(echo "$f" | sed -E 's#^(.*\.(clap|vst3|component|app))/.*#\1#'); n=$(basename "$b") ;;
+              *) n=$(basename "$f") ;;
+            esac
+            before=$(stat -f %z "$f")
+            dsymutil "$f" -o "$S/$n.dSYM"
+            strip -S -x "$f"
+            after=$(stat -f %z "$f")
+            echo "| $n | $((before / 1048576)) MB | $((after / 1048576)) MB |" | tee -a "$RUNNER_TEMP/sizes.md"
+          done
+          cp LICENSE "$S/LICENSE.txt"
+          cat "$RUNNER_TEMP/sizes.md" >> "$GITHUB_STEP_SUMMARY"
+          du -sh "$D"/*/* "$S" || true
+          set -x
           find "$D" -name "*.clap" -o -name "*.vst3" -o -name "*.component" -o -name "*.app" | while read -r b; do
             codesign --force --deep --sign - "$b"
           done
@@ -150,6 +175,8 @@ jobs:
         env:
           # 1: o passo falha se algum caso estrito sair vazio (cinza)
           GUI_TEST_STRICT: "1"
+          # o log detalhado (cada chamada, expose e paint), para o diagnóstico no CI
+          SCEMU_GUI_DEBUG: "1"
         run: |
           H=build/scemu-mac-test-host
           O="$RUNNER_TEMP/gui-test"
@@ -193,10 +220,22 @@ jobs:
           i clap-vst3-classic classic --mode clap --order vst3 --plugin "$C"
           i au-auto auto --mode au --au aumu:X308:ScEm
           # informativo: o teste magenta (o fundo limpo de magenta antes do painel)
-          export SCEMU_GUI_DEBUG=1
+          export SCEMU_GUI_MAGENTA=1
           i magenta-vst3-layer layer --mode clap --order vst3 --plugin "$C"
-          unset SCEMU_GUI_DEBUG
+          unset SCEMU_GUI_MAGENTA
           cp ~/Library/Logs/SoundCarcass/plugin.log "$O/" 2>/dev/null || true
+          # o log curto (o padrão): a versão, o host e o modo, e nenhuma linha por expose, paint ou tick
+          mv ~/Library/Logs/SoundCarcass/plugin.log "$O/plugin-detailed.log" 2>/dev/null || true
+          env -u SCEMU_GUI_DEBUG "$H" --mode au --au aumu:X308:ScEm --seconds 5 --out "$O/au-short-log.png" || true
+          cp ~/Library/Logs/SoundCarcass/plugin.log "$O/plugin-short.log" 2>/dev/null || true
+          echo "::group::plugin.log curto"; cat "$O/plugin-short.log" 2>/dev/null || true; echo "::endgroup::"
+          n=$(wc -l < "$O/plugin-short.log" 2>/dev/null || echo 0)
+          if grep -q "window: SoundCarcass" "$O/plugin-short.log" && grep -q "presentation: " "$O/plugin-short.log" \
+             && ! grep -qE "gl: paint|pugl: expose|timer tick|gui.get_size" "$O/plugin-short.log" && [ "$n" -le 20 ]; then
+            echo "short-log: exit 0 ($n linhas)" | tee -a "$O/results.txt"
+          else
+            echo "short-log: exit 1 ($n linhas)" | tee -a "$O/results.txt"; fail=1
+          fi
           echo "::group::plugin.log"; cat "$O/plugin.log" 2>/dev/null || true; echo "::endgroup::"
           cat "$O/results.txt"
           if [ "$GUI_TEST_STRICT" = 1 ]; then exit $fail; fi
@@ -214,7 +253,10 @@ jobs:
         run: |
           [ -d dist/Roland_Emu ] || exit 0
           cd dist && ditto -c -k --sequesterRsrc --keepParent Roland_Emu "Roland_Emu-${GITHUB_SHA::7}.zip"
+          # os símbolos num zip à parte, fora do principal
+          [ -d Roland_Emu-dSYM ] && ditto -c -k --keepParent Roland_Emu-dSYM "Roland_Emu-dSYM-${GITHUB_SHA::7}.zip"
           ls -la
+          for z in *.zip; do echo "$z: $(( $(stat -f %z "$z") / 1048576 )) MB"; done | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Artefato
         if: always()
@@ -233,7 +275,7 @@ jobs:
           pre=""
           case "${GITHUB_REF_NAME}" in v0.*|*-*) pre="--prerelease" ;; esac
           gh release create "${GITHUB_REF_NAME}" dist/*.zip --title "Roland_Emu ${GITHUB_REF_NAME}" $pre \
-            --notes "Plugins XV-3080, XV-5080 e Fantom FA-76 (CLAP, VST3, AU) para macOS. Veja LEIA-ME.md dentro do zip. Sem ROMs." \
+            --notes "Plugins XV-3080, XV-5080 e Fantom FA-76 (CLAP, VST3, AU) para macOS: baixe Roland_Emu-*.zip e veja LEIA-ME.md dentro dele. Roland_Emu-dSYM-*.zip traz só os símbolos de depuração (para analisar travamentos) e não é preciso para usar. Sem ROMs." \
             || gh release upload "${GITHUB_REF_NAME}" dist/*.zip --clobber
 
       - name: ccache

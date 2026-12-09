@@ -41,20 +41,18 @@ void scemu_mac_log(const char *fmt, ...)
 		return;
 	char dir[1024], path[1100];
 	pthread_mutex_lock(&log_lock);
-	static bool rotated;
 	FILE *f = NULL;
 	if (log_dir(dir, sizeof(dir), true))
 	{
 		snprintf(path, sizeof(path), "%s/plugin.log", dir);
-		/* once a process: a log grown past 2 MB starts again, the old one kept beside it */
+		/* a log grown past 1 MB starts again, the old one kept beside it as plugin.log.1 */
 		struct stat st;
-		if (!rotated && !stat(path, &st) && st.st_size > 2 * 1024 * 1024)
+		if (!stat(path, &st) && st.st_size > 1024 * 1024)
 		{
 			char old[1110];
 			snprintf(old, sizeof(old), "%s.1", path);
 			rename(path, old);
 		}
-		rotated = true;
 		f = fopen(path, "a");
 	}
 	if (f)
@@ -76,16 +74,47 @@ void scemu_mac_log(const char *fmt, ...)
 	pthread_mutex_unlock(&log_lock);
 }
 
-bool scemu_mac_gui_debug(void)
+/* the variable at 1, or the file in ~/Library/Logs/SoundCarcass */
+static bool asked(const char *variable, const char *file)
 {
-	const char *env = getenv("SCEMU_GUI_DEBUG");
+	const char *env = getenv(variable);
 	if (env && !strcmp(env, "1"))
 		return true;
 	char dir[1024], path[1100];
 	if (!log_dir(dir, sizeof(dir), false))
 		return false;
-	snprintf(path, sizeof(path), "%s/debug-gui", dir);
+	snprintf(path, sizeof(path), "%s/%s", dir, file);
 	return !access(path, F_OK);
+}
+
+bool scemu_mac_log_detailed(void)
+{
+	return asked("SCEMU_GUI_DEBUG", "debug-log");
+}
+
+bool scemu_mac_gui_magenta(void)
+{
+	return asked("SCEMU_GUI_MAGENTA", "debug-gui");
+}
+
+void scemu_mac_process_describe(char *out, size_t size)
+{
+	@autoreleasepool
+	{
+		NSProcessInfo *p = [NSProcessInfo processInfo];
+		NSBundle *b = [NSBundle mainBundle];
+		NSString *version = [b objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+		snprintf(out, size, "process %s %s (%s), macOS %s, %s", [[p processName] UTF8String],
+		         version ? [version UTF8String] : "?",
+		         [b bundleIdentifier] ? [[b bundleIdentifier] UTF8String] : "no bundle id",
+		         [[p operatingSystemVersionString] UTF8String],
+#if defined(__aarch64__) || defined(__arm64__)
+		         "arm64"
+#else
+		         "x86_64"
+#endif
+		);
+	}
 }
 
 static void rect_text(NSRect r, char *out, size_t size)

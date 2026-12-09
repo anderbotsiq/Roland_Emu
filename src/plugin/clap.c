@@ -205,6 +205,7 @@ typedef struct instance
 	CFRunLoopTimerRef own_timer;   /* the main run loop's, where the host has no timers */
 	unsigned serial;               /* the instance's number in the log */
 	unsigned long ticks;           /* the window's timer ticks, for the log */
+	bool verbose;                  /* the detailed log asked for (scemu_mac_log_detailed) */
 #endif
 	struct timespec t0;
 	double ready_at, now;
@@ -224,14 +225,20 @@ static void logf_(instance_t *in, clap_log_severity severity, const char *fmt, .
 		in->log->log(in->host, severity, msg);
 	else
 		fprintf(stderr, "scemu: %s\n", msg);
+#ifdef __APPLE__
+	/* a failure (a machine's ROMs, the sample rate, no code allowed) in the plugin's own log too */
+	if (severity >= CLAP_LOG_WARNING)
+		scemu_mac_log("%s: %s", severity == CLAP_LOG_WARNING ? "warning" : "error", msg);
+#endif
 }
 
 #ifdef __APPLE__
 #ifndef SCEMU_VERSION_TEXT
 #define SCEMU_VERSION_TEXT "?"
 #endif
-/* the window's doings to ~/Library/Logs/SoundCarcass/plugin.log, the instance named in each line (a test build's: on
- * unless SCEMU_PLUGIN_LOG=0) */
+/* the window's doings to ~/Library/Logs/SoundCarcass/plugin.log, the instance named in each line: MACNOTE what matters
+ * (the version, the host, the presentation and why, failures), MACLOG every call and view besides where the detailed
+ * log is asked for (scemu_mac_log_detailed) */
 static unsigned mac_serial(instance_t *in)
 {
 	static _Atomic unsigned next;
@@ -240,7 +247,8 @@ static unsigned mac_serial(instance_t *in)
 	return in->serial;
 }
 
-#define MACLOG(in, ...) mac_log_line((in), __VA_ARGS__)
+#define MACNOTE(in, ...) mac_log_line((in), __VA_ARGS__)
+#define MACLOG(in, ...)                    \n	do                                     \n	{                                      \n		if ((in)->verbose)                 \n			mac_log_line((in), __VA_ARGS__); \n	} while (0)
 __attribute__((format(printf, 2, 3))) static void mac_log_line(instance_t *in, const char *fmt, ...)
 {
 	char msg[1536];
@@ -251,24 +259,29 @@ __attribute__((format(printf, 2, 3))) static void mac_log_line(instance_t *in, c
 	scemu_mac_log("%s #%u: %s", in->info ? in->info->title : "?", mac_serial(in), msg);
 }
 
-static void mac_log_view(instance_t *in, const char *when)
+/* the view in words: in the detailed log, or where p failed says it is a failure */
+static void mac_log_view(instance_t *in, const char *when, bool failed)
 {
+	if (!in->verbose && !failed)
+		return;
 	char text[1536];
 	if (!in->window)
 	{
-		MACLOG(in, "%s: no window", when);
+		MACNOTE(in, "%s: no window", when);
 		return;
 	}
 	scemu_mac_view_describe(editor_window_native(in->window), text, sizeof text);
-	MACLOG(in, "%s: %s", when, text);
+	MACNOTE(in, "%s: %s", when, text);
 }
 
 static void mac_trace(void *ctx, const char *line)
 {
-	MACLOG((instance_t *)ctx, "%s", line);
+	/* quickdom says what fails always, and its doings where the detailed log is asked for */
+	MACNOTE((instance_t *)ctx, "%s", line);
 }
 #else
 #define MACLOG(in, ...) ((void)(in))
+#define MACNOTE(in, ...) ((void)(in))
 #endif
 
 static void dirty(instance_t *in)
@@ -2055,17 +2068,17 @@ static bool window_open(instance_t *in)
 	if (!in->window)
 	{
 		logf_(in, CLAP_LOG_WARNING, "%s: no window: %s", in->info->title, err);
-		MACLOG(in, "editor window NOT made: %s", err);
+		MACNOTE(in, "editor window NOT made: %s", err);
 		return false;
 	}
 #ifdef __APPLE__
-	const bool magenta = scemu_mac_gui_debug();
-	editor_window_trace(in->window, mac_trace, in, magenta);
+	const bool magenta = scemu_mac_gui_magenta();
+	editor_window_trace(in->window, mac_trace, in, magenta, in->verbose);
 	/* how the view reaches the screen in the host's window: asked for, or chosen by what is above it */
 	char why[512];
 	const int mode = scemu_mac_gui_mode(in->parent, why, sizeof why);
 	editor_window_present(in->window, mode);
-	MACLOG(in, "presentation: %s", why);
+	MACNOTE(in, "presentation: %s", why);
 	MACLOG(in, "editor window made, parent %p, %ux%u, scale %g, magenta test %s", (void *)in->parent, in->width,
 	       in->height, editor_window_scale(in->window), magenta ? "ON" : "off");
 #endif
@@ -2127,11 +2140,11 @@ static void on_timer(const clap_plugin_t *plugin, clap_id timer_id)
 	editor_window_advance(in->window, in->now);
 	editor_window_pump(in->window, 0);
 #ifdef __APPLE__
-	if (++in->ticks == 1 || in->ticks == 10 || in->ticks == 60 || in->ticks % 1000 == 0)
+	if (in->verbose && (++in->ticks == 1 || in->ticks == 10 || in->ticks == 60 || in->ticks % 1000 == 0))
 	{
 		char when[64];
 		snprintf(when, sizeof when, "timer tick %lu", in->ticks);
-		mac_log_view(in, when);
+		mac_log_view(in, when, false);
 	}
 #endif
 	if (editor_window_closed(in->window) && in->host_gui && in->host_gui->closed)
@@ -2190,9 +2203,14 @@ static bool gui_create(const clap_plugin_t *plugin, const char *api, bool is_flo
 	}
 #endif
 #ifdef __APPLE__
-	MACLOG(in, "gui.create(%s, floating %d), SoundCarcass %s, host %s %s (%s)", api, (int)is_floating, SCEMU_VERSION_TEXT,
-	       in->host->name ? in->host->name : "?", in->host->version ? in->host->version : "?",
-	       in->host->vendor ? in->host->vendor : "?");
+	/* the detailed log, asked for now or not, at each window */
+	in->verbose = scemu_mac_log_detailed();
+	char process[512];
+	scemu_mac_process_describe(process, sizeof process);
+	MACNOTE(in, "window: SoundCarcass %s, host %s %s (%s), %s, %s log", SCEMU_VERSION_TEXT,
+	        in->host->name ? in->host->name : "?", in->host->version ? in->host->version : "?",
+	        in->host->vendor ? in->host->vendor : "?", process, in->verbose ? "detailed" : "short");
+	MACLOG(in, "gui.create(%s, floating %d)", api, (int)is_floating);
 #endif
 	in->gui = true;
 	in->floating = is_floating;
@@ -2324,7 +2342,7 @@ static bool gui_set_parent(const clap_plugin_t *plugin, const clap_window_t *win
 		/* a host that gives the same editor another parent (a VST3 host attaching its view again): the view moves */
 		in->parent = (uintptr_t)window->cocoa;
 		const bool moved = scemu_mac_view_reparent(editor_window_native(in->window), in->parent);
-		mac_log_view(in, moved ? "gui.set_parent (moved) -> 1" : "gui.set_parent (not moved) -> 0");
+		mac_log_view(in, moved ? "gui.set_parent (moved) -> 1" : "gui.set_parent (not moved) -> 0", !moved);
 		return moved;
 	}
 #endif
@@ -2341,7 +2359,7 @@ static bool gui_set_parent(const clap_plugin_t *plugin, const clap_window_t *win
 	/* the view made in the host's at once and shown there: clap-wrapper's AU never calls show(), and a host's NSView
 	 * shows what is in it when it is shown itself */
 	const bool ok = window_open(in) && editor_window_show(in->window);
-	mac_log_view(in, ok ? "gui.set_parent -> 1" : "gui.set_parent -> 0");
+	mac_log_view(in, ok ? "gui.set_parent -> 1" : "gui.set_parent -> 0", !ok);
 	return ok;
 #else
 	return window_open(in);
@@ -2365,7 +2383,7 @@ static bool gui_show(const clap_plugin_t *plugin)
 #ifdef __APPLE__
 	MACLOG(in, "gui.show");
 	const bool ok = in->gui && window_open(in) && editor_window_show(in->window);
-	mac_log_view(in, ok ? "gui.show -> 1" : "gui.show -> 0");
+	mac_log_view(in, ok ? "gui.show -> 1" : "gui.show -> 0", !ok);
 	return ok;
 #else
 	if (!in->gui || !window_open(in))
