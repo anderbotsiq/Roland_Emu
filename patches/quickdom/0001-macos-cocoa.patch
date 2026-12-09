@@ -255,7 +255,7 @@ index 0000000..a9e2495
 +
 +} // namespace qdom::pugl
 diff --git a/src/pugl/window.cpp b/src/pugl/window.cpp
-index f4412da..fd51ed9 100644
+index f4412da..ad29a9a 100644
 --- a/src/pugl/window.cpp
 +++ b/src/pugl/window.cpp
 @@ -5,6 +5,7 @@
@@ -266,7 +266,20 @@ index f4412da..fd51ed9 100644
  #include <cstdio>
  #include <cstring>
  #include <string>
-@@ -86,6 +87,13 @@ struct qdom_window
+@@ -19,6 +20,12 @@
+ #include "pugl/keys.h"
+ #include "quickdom/quickdom_gl.h"
+ 
++#ifdef __APPLE__
++// PUGL's macOS GL backend (patches/pugl): how the view reaches the screen
++extern "C" void puglMacSetPresentMode(PuglView *view, int mode);
++extern "C" int puglMacGetPresentMode(const PuglView *view);
++#endif
++
+ namespace
+ {
+ 
+@@ -86,6 +93,13 @@ struct qdom_window
  	bool dragging = false, drag_taken = false;
  	double drag_x = 0, drag_y = 0;
  	std::vector<qdom_child_t *> children;
@@ -280,7 +293,7 @@ index f4412da..fd51ed9 100644
  
  	double css(double v) const { return v / (scale > 0 ? scale : 1); }
  };
-@@ -93,6 +101,27 @@ struct qdom_window
+@@ -93,6 +107,27 @@ struct qdom_window
  namespace
  {
  
@@ -308,7 +321,7 @@ index f4412da..fd51ed9 100644
  void flush_move(qdom_window_t *w)
  {
  	if (!w->moved || !w->dom)
-@@ -201,16 +230,67 @@ void expose(qdom_window_t *w)
+@@ -201,16 +236,67 @@ void expose(qdom_window_t *w)
  	}
  	if (!w->gl)
  		w->gl = qdom_gl_create(w->dom);
@@ -378,7 +391,7 @@ index f4412da..fd51ed9 100644
  	puglRejectOffer(w->view, &offer, 0, 0, w->width, w->height);
  #endif
  }
-@@ -313,7 +393,13 @@ void frame(qdom_window_t *w)
+@@ -313,7 +399,13 @@ void frame(qdom_window_t *w)
  	flush_key(w, nullptr);
  	give_viewport(w);
  	if (qdom_frame(w->dom, w->dom->dom->now()) || qdom_needs_paint(w->dom))
@@ -392,7 +405,7 @@ index f4412da..fd51ed9 100644
  	follow(w);
  }
  
-@@ -363,6 +449,9 @@ PuglStatus handle_event(qdom_window_t *w, const PuglEvent &e)
+@@ -363,6 +455,9 @@ PuglStatus handle_event(qdom_window_t *w, const PuglEvent &e)
  	case PUGL_REALIZE:
  		w->realized = true;
  		w->scale = puglGetScaleFactor(w->view);
@@ -402,7 +415,7 @@ index f4412da..fd51ed9 100644
  		break;
  	case PUGL_UNREALIZE:
  		// the context is current
-@@ -374,11 +463,27 @@ PuglStatus handle_event(qdom_window_t *w, const PuglEvent &e)
+@@ -374,11 +469,27 @@ PuglStatus handle_event(qdom_window_t *w, const PuglEvent &e)
  		w->width = e.configure.width;
  		w->height = e.configure.height;
  		w->scale = puglGetScaleFactor(w->view);
@@ -430,7 +443,7 @@ index f4412da..fd51ed9 100644
  		expose(w);
  		if (w->own && !w->asked)
  		{
-@@ -580,11 +685,44 @@ void qdom_window_attach(qdom_window_t *w, qdom_t *dom)
+@@ -580,10 +691,44 @@ void qdom_window_attach(qdom_window_t *w, qdom_t *dom)
  
  bool qdom_window_show(qdom_window_t *w)
  {
@@ -441,6 +454,9 @@ index f4412da..fd51ed9 100644
 +		say(w, "pugl: puglRealize %s (%d)", puglStrerror(st), int(st));
 +		if (st != PUGL_SUCCESS)
 +			return false;
++		static const char *const modes[] = { "classic", "layer", "blit" };
++		const int mode = puglMacGetPresentMode(w->view);
++		say(w, "pugl: presenting as %s", mode >= 0 && mode < 3 ? modes[mode] : "?");
 +	}
 +	// a view in a host's window is shown in it, the host's window left as the host has it
 +	const PuglStatus st = puglShow(w->view, w->own ? PUGL_SHOW_RAISE : PUGL_SHOW_PASSIVE);
@@ -451,11 +467,9 @@ index f4412da..fd51ed9 100644
  		return false;
  	return puglShow(w->view, PUGL_SHOW_RAISE) == PUGL_SUCCESS;
 +#endif
- }
- 
-+#ifdef __APPLE__
-+extern "C" void puglMacSetPresentMode(PuglView *view, int mode);
++}
 +
++#ifdef __APPLE__
 +void qdom_window_present(qdom_window_t *w, int mode)
 +{
 +	if (!w->realized)
@@ -469,9 +483,8 @@ index f4412da..fd51ed9 100644
 +	w->magenta = magenta;
 +	if (w->realized)
 +		puglObscureView(w->view);
-+}
+ }
 +#endif
-+
+ 
  void qdom_window_update(qdom_window_t *w, double timeout)
  {
- 	puglUpdate(w->world, timeout);

@@ -109,10 +109,10 @@ index c2551cf..b7c8227 100644
    return PUGL_SUCCESS;
  }
 diff --git a/src/mac_gl.m b/src/mac_gl.m
-index 57dfc41..e19ead4 100644
+index 57dfc41..379aa71 100644
 --- a/src/mac_gl.m
 +++ b/src/mac_gl.m
-@@ -7,10 +7,33 @@
+@@ -7,10 +7,44 @@
  
  #include <pugl/gl.h>
  
@@ -143,10 +143,21 @@ index 57dfc41..e19ead4 100644
 +  view->impl->presentMode = mode;
 +}
 +
++// The mode the view has: the one asked for, or CLASSIC where its context
++// could not be made
++int
++puglMacGetPresentMode(const PuglView* view);
++
++int
++puglMacGetPresentMode(const PuglView* view)
++{
++  return view->impl->presentMode;
++}
++
  static void
  ensureHint(PuglView* const view, const PuglViewHint hint, const int value)
  {
-@@ -19,15 +42,9 @@ ensureHint(PuglView* const view, const PuglViewHint hint, const int value)
+@@ -19,15 +53,9 @@ ensureHint(PuglView* const view, const PuglViewHint hint, const int value)
    }
  }
  
@@ -161,11 +172,11 @@ index 57dfc41..e19ead4 100644
 -- (id)initWithFrame:(NSRect)frame
 +// The pixel format the view's hints ask for, double-buffered or not
 +static NSOpenGLPixelFormat*
-+puglMacGlPixelFormat(PuglView* puglview, const bool doubleBuffer)
++puglMacGlPixelFormat(PuglView* puglview, const bool doubleBuffer, const bool accelerated)
  {
    const bool compat =
      puglview->hints[PUGL_CONTEXT_PROFILE] == PUGL_OPENGL_COMPATIBILITY_PROFILE;
-@@ -53,22 +70,52 @@ ensureHint(PuglView* const view, const PuglViewHint hint, const int value)
+@@ -53,22 +81,54 @@ ensureHint(PuglView* const view, const PuglViewHint hint, const int value)
                                          puglview->hints[PUGL_GREEN_BITS] +
                                          puglview->hints[PUGL_ALPHA_BITS]);
  
@@ -190,7 +201,9 @@ index 57dfc41..e19ead4 100644
 +  if (doubleBuffer) {
 +    pixelAttribs[n++] = NSOpenGLPFADoubleBuffer;
 +  }
-+  pixelAttribs[n++] = NSOpenGLPFAAccelerated;
++  if (accelerated) {
++    pixelAttribs[n++] = NSOpenGLPFAAccelerated;
++  }
 +  pixelAttribs[n++] = NSOpenGLPFAOpenGLProfile;
 +  pixelAttribs[n++] = profile;
 +  pixelAttribs[n++] = NSOpenGLPFAColorSize;
@@ -230,11 +243,11 @@ index 57dfc41..e19ead4 100644
 +
 +- (id)initWithFrame:(NSRect)frame
 +{
-+  NSOpenGLPixelFormat* pixelFormat = puglMacGlPixelFormat(puglview, true);
++  NSOpenGLPixelFormat* pixelFormat = puglMacGlPixelFormat(puglview, true, true);
  
    if (pixelFormat) {
      self = [super initWithFrame:frame pixelFormat:pixelFormat];
-@@ -103,14 +150,386 @@ ensureHint(PuglView* const view, const PuglViewHint hint, const int value)
+@@ -103,14 +163,400 @@ ensureHint(PuglView* const view, const PuglViewHint hint, const int value)
  
  @end
  
@@ -585,14 +598,28 @@ index 57dfc41..e19ead4 100644
 +  if (impl->presentMode == PRESENT_LAYER || impl->presentMode == PRESENT_BLIT) {
 +    // a context of its own, not a view's: single-buffered, for a layer or for
 +    // a framebuffer object
-+    NSOpenGLPixelFormat* format  = puglMacGlPixelFormat(view, false);
-+    NSOpenGLContext*     context = format ? [[NSOpenGLContext alloc]
-+                                          initWithFormat:format
-+                                            shareContext:nil]
-+                                          : nil;
++    // accelerated if there is such a renderer (a virtual machine may have the
++    // software one alone), else anything with a stencil
++    NSOpenGLPixelFormat* format = puglMacGlPixelFormat(view, false, true);
++    if (!format) {
++      format = puglMacGlPixelFormat(view, false, false);
++    }
++    if (!format) {
++      NSOpenGLPixelFormatAttribute least[] = {NSOpenGLPFAColorSize,
++                                              24,
++                                              NSOpenGLPFAStencilSize,
++                                              8,
++                                              0};
++      format = [[NSOpenGLPixelFormat alloc] initWithAttributes:least];
++    }
++    NSOpenGLContext* context =
++      format ? [[NSOpenGLContext alloc] initWithFormat:format shareContext:nil]
++             : nil;
 +    if (!context) {
++      // no context of its own: the classic view, which has a default
 +      [format release];
-+      return PUGL_CREATE_CONTEXT_FAILED;
++      impl->presentMode = PRESENT_CLASSIC;
++      return puglMacGlCreate(view);
 +    }
 +
 +    if (impl->presentMode == PRESENT_LAYER) {
@@ -625,7 +652,7 @@ index 57dfc41..e19ead4 100644
    if (view->hints[PUGL_RESIZABLE]) {
      [drawView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
    } else {
-@@ -124,7 +543,7 @@ puglMacGlCreate(PuglView* view)
+@@ -124,7 +570,7 @@ puglMacGlCreate(PuglView* view)
  static void
  puglMacGlDestroy(PuglView* view)
  {
@@ -634,7 +661,7 @@ index 57dfc41..e19ead4 100644
  
    [drawView removeFromSuperview];
    [drawView release];
-@@ -133,24 +552,55 @@ puglMacGlDestroy(PuglView* view)
+@@ -133,24 +579,55 @@ puglMacGlDestroy(PuglView* view)
  }
  
  static PuglStatus
