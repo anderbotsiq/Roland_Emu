@@ -166,6 +166,15 @@ jobs:
             echo "$name: exit $r" | tee -a "$O/results.txt"
             [ $r -eq 0 ] || fail=1
           }
+          # informativo: um NSOpenGLView simples (vermelho) chega à tela? janela própria x filho de uma view do host,
+          # desenhado no contexto da view (como o PUGL) ou no do layer
+          i() { keep=$fail; t "$@"; fail=$keep; }
+          i gl-content-own --mode glcheck --content --gl-context own
+          i gl-child-own --mode glcheck --gl-context own
+          i gl-child-current --mode glcheck --gl-context current
+          i gl-child-layer-own --mode glcheck --layer --gl-context own
+          i gl-child-layer-layer --mode glcheck --layer --gl-context layer
+          i gl-child-layer-current --mode glcheck --layer --gl-context current
           # a ordem do clap-wrapper no AUv2 (sem show, view fora da janela, sem timer do host) e no VST3
           t clap-auv2-order --mode clap --order auv2 --late --no-timer --plugin "$C"
           t clap-vst3-order --mode clap --order vst3 --plugin "$C"

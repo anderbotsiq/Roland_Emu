@@ -485,7 +485,7 @@ if(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host AND APPLE)
 	add_executable(scemu-mac-test-host tools/mac-test-host/main.mm)
 	target_include_directories(scemu-mac-test-host PRIVATE thirdparty/clap/include)
 	target_link_libraries(scemu-mac-test-host PRIVATE "-framework Cocoa" "-framework AudioToolbox" "-framework AudioUnit"
-		"-framework ImageIO" "-framework QuartzCore")
+		"-framework ImageIO" "-framework QuartzCore" "-framework OpenGL")
 	if(TARGET base-sdk-vst3)
 		target_link_libraries(scemu-mac-test-host PRIVATE base-sdk-vst3)
 		target_compile_definitions(scemu-mac-test-host PRIVATE SCEMU_TEST_VST3=1)

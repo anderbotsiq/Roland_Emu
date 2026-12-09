@@ -15,6 +15,7 @@
 #import <AudioUnit/AUCocoaUIView.h>
 #import <Cocoa/Cocoa.h>
 #import <ImageIO/ImageIO.h>
+#import <OpenGL/gl.h>
 #import <QuartzCore/QuartzCore.h>
 
 #include <algorithm>
@@ -178,6 +179,8 @@ static const clap_host_t g_host = { CLAP_VERSION_INIT, nullptr, "scemu-mac-test-
 
 // ---------------------------------------------------------------- the run, the picture and what is in it
 
+static size_t g_expect;   // the GL check's colour, as judge's bucket (0: the plugin's check)
+
 static void run_for(double seconds)
 {
 	NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
@@ -301,10 +304,92 @@ static int judge(NSWindow *window, NSView *area, const char *out)
 	say("picture %zux%zu, area %zu..%zu x %zu..%zu: grey %.1f%%, magenta %.1f%%, black %.1f%%, %zu colours over 0.1%%",
 	    w, h, x0, x1, y0, y1, 100 * gf, total ? 100.0 * double(magenta) / double(total) : 0,
 	    total ? 100.0 * double(black) / double(total) : 0, colours);
+	size_t top = 0;
+	for (size_t i = 1; i < buckets.size(); i++)
+		if (buckets[i] > buckets[top])
+			top = i;
+	say("most of it: #%x%x%x (to 4 bits) %.1f%%", unsigned(top >> 8), unsigned(top >> 4 & 15), unsigned(top & 15),
+	    total ? 100.0 * double(buckets[top]) / double(total) : 0);
 	CGImageRelease(image);
+	if (g_expect)
+	{
+		// the GL check: the colour its view clears to over most of it
+		const bool seen = (top >> 8) >= 0xd && (top >> 4 & 15) <= 2 && (top & 15) <= 2 && buckets[top] * 2 > total;
+		say("RESULT %s (%s)", seen ? "DRAWN" : "EMPTY", out);
+		return seen ? 0 : 3;
+	}
 	const bool drawn = gf < 0.9 && colours >= 3;
 	say("RESULT %s (%s)", drawn ? "DRAWN" : "EMPTY", out);
 	return drawn ? 0 : 3;
+}
+
+// ---------------------------------------------------------------- the GL check: does an NSOpenGLView made before it
+// is in a window reach the screen here, drawn in its own context (as PUGL draws) or in its layer's?
+
+static std::string g_gl_context = "own";
+
+@interface CheckGLView : NSOpenGLView
+@end
+@implementation CheckGLView
+- (void)drawRect:(NSRect)dirty
+{
+	CALayer *layer = [self layer];
+	NSOpenGLContext *layer_context =
+		[layer isKindOfClass:[NSOpenGLLayer class]] ? [(NSOpenGLLayer *)layer openGLContext] : nil;
+	NSOpenGLContext *current = [NSOpenGLContext currentContext], *own = [self openGLContext];
+	say("glcheck drawRect: current %p, own %p, layer %s %p, layer's context %p", (void *)current, (void *)own,
+	    layer ? [NSStringFromClass([layer class]) UTF8String] : "none", (void *)layer, (void *)layer_context);
+	NSOpenGLContext *use = g_gl_context == "own" ? own : g_gl_context == "layer" ? layer_context : nil;
+	if (use)
+		[use makeCurrentContext];
+	const NSSize px = [self convertSizeToBacking:[self bounds].size];
+	glViewport(0, 0, GLsizei(px.width), GLsizei(px.height));
+	glClearColor(1, 0, 0, 1);
+	glClear(GL_COLOR_BUFFER_BIT);
+	if (g_gl_context == "own")
+		[own flushBuffer];
+	else
+		glFlush();
+}
+@end
+
+static NSOpenGLView *make_check_gl(NSRect frame)
+{
+	NSOpenGLPixelFormatAttribute attribs[] = { NSOpenGLPFADoubleBuffer, NSOpenGLPFAAccelerated, NSOpenGLPFAOpenGLProfile,
+		                                       NSOpenGLProfileVersionLegacy, NSOpenGLPFAColorSize, 32, NSOpenGLPFAStencilSize, 8,
+		                                       0 };
+	NSOpenGLPixelFormat *pf = [[NSOpenGLPixelFormat alloc] initWithAttributes:attribs];
+	CheckGLView *v = [[CheckGLView alloc] initWithFrame:frame pixelFormat:pf];
+	[v setWantsBestResolutionOpenGLSurface:YES];
+	[[v openGLContext] makeCurrentContext];
+	[NSOpenGLContext clearCurrentContext];
+	return v;
+}
+
+static int run_glcheck(bool layer, bool content, double seconds, const char *out)
+{
+	g_expect = 0xf00;
+	const NSRect frame = NSMakeRect(0, 0, 640, 400);
+	NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 80, 640, 400)
+	                                               styleMask:NSWindowStyleMaskTitled
+	                                                 backing:NSBackingStoreBuffered
+	                                                   defer:NO];
+	NSOpenGLView *gl = make_check_gl(frame);   // made before it is in a window, as PUGL makes its view
+	NSView *area = gl;
+	if (content)
+		[window setContentView:gl];   // as a window of its own (scgui's)
+	else
+	{
+		g_parent = make_parent(frame, layer);   // inside a host's view
+		[g_parent addSubview:gl];
+		[[window contentView] addSubview:g_parent];
+		area = g_parent;
+	}
+	[window makeKeyAndOrderFront:nil];
+	[NSApp activateIgnoringOtherApps:YES];
+	run_for(seconds);
+	describe([window contentView], 0);
+	return judge(window, area, out);
 }
 
 // ---------------------------------------------------------------- the three ways in
@@ -312,7 +397,7 @@ static int judge(NSWindow *window, NSView *area, const char *out)
 struct Options
 {
 	std::string mode = "clap", order = "vst3", plugin, au, out = "view.png";
-	bool layer = false, late = false;
+	bool layer = false, late = false, content = false;
 	double seconds = 8;
 };
 
@@ -576,6 +661,10 @@ int main(int argc, char **argv)
 			o.layer = true;
 		else if (a == "--late")
 			o.late = true;
+		else if (a == "--content")
+			o.content = true;
+		else if (a == "--gl-context" && more)
+			g_gl_context = argv[++i];
 		else if (a == "--no-timer")
 			g_host_timer = false;
 		else
@@ -595,6 +684,8 @@ int main(int argc, char **argv)
 			return run_clap(o);
 		if (o.mode == "au")
 			return run_au(o);
+		if (o.mode == "glcheck")
+			return run_glcheck(o.layer, o.content, o.seconds, o.out.c_str());
 #ifdef SCEMU_TEST_VST3
 		if (o.mode == "vst3")
 			return run_vst3(o);
