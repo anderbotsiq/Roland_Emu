@@ -149,7 +149,7 @@ jobs:
         timeout-minutes: 10
         env:
           # 1: o passo falha se alguma janela sair vazia (cinza)
-          GUI_TEST_STRICT: "0"
+          GUI_TEST_STRICT: "1"
         run: |
           H=build/scemu-mac-test-host
           O="$RUNNER_TEMP/gui-test"

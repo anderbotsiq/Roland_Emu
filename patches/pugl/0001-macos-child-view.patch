@@ -96,3 +96,22 @@ index c2551cf..b7c8227 100644
    [view->impl->window setIsVisible:NO];
    return PUGL_SUCCESS;
  }
+diff --git a/src/mac_gl.m b/src/mac_gl.m
+index 57dfc41..5dbd598 100644
+--- a/src/mac_gl.m
++++ b/src/mac_gl.m
+@@ -150,7 +150,13 @@ puglMacGlLeave(PuglView* view, const PuglExposeEvent* expose)
+   PuglOpenGLView* const drawView = (PuglOpenGLView*)view->impl->drawView;
+ 
+   if (expose) {
+-    [[drawView openGLContext] flushBuffer];
++    if (view->parent && [drawView layer]) {
++      // a layer-backed view in a host's: its layer takes the frame from the context once drawRect: returns, and a
++      // swap would leave it the buffer not drawn
++      glFlush();
++    } else {
++      [[drawView openGLContext] flushBuffer];
++    }
+   }
+ 
+   [NSOpenGLContext clearCurrentContext];
