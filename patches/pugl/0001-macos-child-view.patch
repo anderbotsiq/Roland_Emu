@@ -1,0 +1,98 @@
+diff --git a/src/mac.m b/src/mac.m
+index c2551cf..b7c8227 100644
+--- a/src/mac.m
++++ b/src/mac.m
+@@ -306,7 +306,7 @@ dispatchCurrentChildViewConfiguration(PuglView* const view)
+ 
+ - (void)dispatchExpose:(NSRect)rect
+ {
+-  const double scaleFactor = [[NSScreen mainScreen] backingScaleFactor];
++  const double scaleFactor = [viewScreen(puglview) backingScaleFactor];
+ 
+   if (reshaped) {
+     if (puglview->impl->window) {
+@@ -362,6 +362,17 @@ dispatchCurrentChildViewConfiguration(PuglView* const view)
+   reshaped = true;
+ }
+ 
++- (void)viewDidMoveToWindow
++{
++  [super viewDidMoveToWindow];
++  if (puglview && !puglview->impl->window && [self window]) {
++    reshaped = true;
++    [puglview->impl->drawView setFrame:[self bounds]];
++    dispatchCurrentChildViewConfiguration(puglview);
++    [puglview->impl->drawView setNeedsDisplay:YES];
++  }
++}
++
+ /* NSDraggingDestination */
+ 
+ - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender
+@@ -1339,6 +1350,7 @@ puglRealize(PuglView* view)
+   [impl->wrapperView setAutoresizesSubviews:YES];
+   [impl->wrapperView initWithFrame:framePt];
+ 
++  if (!view->parent) {
+   [impl->wrapperView
+     addConstraint:puglConstraint(impl->wrapperView,
+                                  NSLayoutAttributeWidth,
+@@ -1364,6 +1376,7 @@ puglRealize(PuglView* view)
+                                    NSLayoutRelationLessThanOrEqual,
+                                    view->sizeHints[PUGL_MAX_SIZE].height)];
+   }
++  }
+ 
+   // Create draw view to be rendered to
+   if ((st = view->backend->configure(view)) ||
+@@ -1378,7 +1391,10 @@ puglRealize(PuglView* view)
+ 
+   if (view->parent) {
+     NSView* pview = (NSView*)view->parent;
++    [impl->wrapperView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+     [pview addSubview:impl->wrapperView];
++    [impl->wrapperView setFrameOrigin:NSZeroPoint];
++    [impl->drawView setFrame:[impl->wrapperView bounds]];
+     [impl->drawView setHidden:NO];
+     [[impl->drawView window] makeFirstResponder:impl->wrapperView];
+   } else {
+@@ -1439,7 +1455,12 @@ puglRealize(PuglView* view)
+     [impl->wrapperView registerForDraggedTypes:view->impl->registeredDropTypes];
+   }
+ 
+-  return puglDispatchSimpleEvent(view, PUGL_REALIZE);
++  st = puglDispatchSimpleEvent(view, PUGL_REALIZE);
++  if (!st && view->parent) {
++    dispatchCurrentChildViewConfiguration(view);
++    [impl->drawView setNeedsDisplay:YES];
++  }
++  return st;
+ }
+ 
+ PuglStatus
+@@ -1487,6 +1508,13 @@ puglShow(PuglView* view, const PuglShowCommand command)
+     return st;
+   }
+ 
++  if (!impl->window) {
++    [impl->wrapperView setHidden:NO];
++    [impl->drawView setHidden:NO];
++    [impl->drawView setNeedsDisplay:YES];
++    return PUGL_SUCCESS;
++  }
++
+   NSWindow* const window = [impl->wrapperView window];
+   if (![window isVisible]) {
+     [window setIsVisible:YES];
+@@ -1510,6 +1538,11 @@ puglShow(PuglView* view, const PuglShowCommand command)
+ PuglStatus
+ puglHide(PuglView* view)
+ {
++  if (!view->impl->window) {
++    [view->impl->wrapperView setHidden:YES];
++    return PUGL_SUCCESS;
++  }
++
+   [view->impl->window setIsVisible:NO];
+   return PUGL_SUCCESS;
+ }

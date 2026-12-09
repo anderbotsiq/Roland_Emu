@@ -150,3 +150,9 @@ bool scemu_mac_view_reparent(uintptr_t view, uintptr_t parent)
 	[v setHidden:NO];
 	return true;
 }
+
+void scemu_mac_view_hide(uintptr_t view, bool hidden)
+{
+	NSView *v = (__bridge NSView *)(void *)view;
+	[v setHidden:hidden ? YES : NO];
+}

@@ -2314,6 +2314,14 @@ static bool gui_set_parent(const clap_plugin_t *plugin, const clap_window_t *win
 	instance_t *in = plugin->plugin_data;
 #ifdef __APPLE__
 	MACLOG(in, "gui.set_parent(%s, %p), window already %s", window->api, window->cocoa, in->window ? "THERE" : "none");
+	if (in->gui && !strcmp(window->api, WINDOW_API) && in->window && window->cocoa)
+	{
+		/* a host that gives the same editor another parent (a VST3 host attaching its view again): the view moves */
+		in->parent = (uintptr_t)window->cocoa;
+		const bool moved = scemu_mac_view_reparent(editor_window_native(in->window), in->parent);
+		mac_log_view(in, moved ? "gui.set_parent (moved) -> 1" : "gui.set_parent (not moved) -> 0");
+		return moved;
+	}
 #endif
 	if (!in->gui || strcmp(window->api, WINDOW_API) || in->window)
 		return false;
@@ -2325,7 +2333,9 @@ static bool gui_set_parent(const clap_plugin_t *plugin, const clap_window_t *win
 	in->parent = (uintptr_t)window->x11;
 #endif
 #ifdef __APPLE__
-	const bool ok = window_open(in);
+	/* the view made in the host's at once and shown there: clap-wrapper's AU never calls show(), and a host's NSView
+	 * shows what is in it when it is shown itself */
+	const bool ok = window_open(in) && editor_window_show(in->window);
 	mac_log_view(in, ok ? "gui.set_parent -> 1" : "gui.set_parent -> 0");
 	return ok;
 #else
@@ -2363,6 +2373,10 @@ static bool gui_hide(const clap_plugin_t *plugin)
 {
 	instance_t *in = plugin->plugin_data;
 	MACLOG(in, "gui.hide");
+#ifdef __APPLE__
+	if (in->window)
+		scemu_mac_view_hide(editor_window_native(in->window), true);
+#endif
 	return in->gui;
 }
 

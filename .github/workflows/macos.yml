@@ -174,6 +174,12 @@ jobs:
           # o AU e o VST3 de verdade, pelo clap-wrapper
           t au-layer --mode au --au aumu:X308:ScEm --layer
           t vst3-layer --mode vst3 --layer --plugin "$V"
+          # informativo: o teste magenta (o fundo limpo de magenta antes do painel)
+          strict_fail=$fail
+          export SCEMU_GUI_DEBUG=1
+          t magenta-vst3-layer --mode clap --order vst3 --layer --plugin "$C"
+          unset SCEMU_GUI_DEBUG
+          fail=$strict_fail
           cp ~/Library/Logs/SoundCarcass/plugin.log "$O/" 2>/dev/null || true
           echo "::group::plugin.log"; cat "$O/plugin.log" 2>/dev/null || true; echo "::endgroup::"
           cat "$O/results.txt"

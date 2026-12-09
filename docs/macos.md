@@ -126,6 +126,28 @@ abrindo o DAW com a variável de ambiente `SCEMU_SH2_INTERPRETER=1`.
 - **Travou ou fechou sozinho:** abra o app **Console** › *Relatórios de Falhas* (Crash Reports), procure pelo nome
   do DAW ou "SoundCarcass" e mande o relatório.
 
+## Diagnóstico da janela do plugin
+
+Nesta versão de teste o plugin grava um log da janela em `~/Library/Logs/SoundCarcass/plugin.log`: cada pedido
+do DAW (criar, tamanho, mostrar), onde a view está na janela do DAW, e os primeiros desenhos do OpenGL. Para
+abrir a pasta, rode no Terminal:
+
+```
+open ~/Library/Logs/SoundCarcass
+```
+
+**Teste de cor** (janela vazia/cinza): crie o arquivo `debug-gui` e reabra o plugin:
+
+```
+touch ~/Library/Logs/SoundCarcass/debug-gui
+```
+
+- janela **magenta**: o OpenGL desenha, mas o painel não pinta;
+- janela **cinza**: nenhum desenho chega à view.
+
+Para desligar o teste: `rm ~/Library/Logs/SoundCarcass/debug-gui`. Para desligar o log, rode o DAW com
+`SCEMU_PLUGIN_LOG=0`.
+
 ## Compilar (para desenvolvedores)
 
 O CI do GitHub (`.github/workflows/macos.yml`) compila tudo num runner macOS. Localmente, num Mac com Xcode
