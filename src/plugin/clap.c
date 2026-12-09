@@ -2061,6 +2061,11 @@ static bool window_open(instance_t *in)
 #ifdef __APPLE__
 	const bool magenta = scemu_mac_gui_debug();
 	editor_window_trace(in->window, mac_trace, in, magenta);
+	/* how the view reaches the screen in the host's window: asked for, or chosen by what is above it */
+	char why[512];
+	const int mode = scemu_mac_gui_mode(in->parent, why, sizeof why);
+	editor_window_present(in->window, mode);
+	MACLOG(in, "presentation: %s", why);
 	MACLOG(in, "editor window made, parent %p, %ux%u, scale %g, magenta test %s", (void *)in->parent, in->width,
 	       in->height, editor_window_scale(in->window), magenta ? "ON" : "off");
 #endif

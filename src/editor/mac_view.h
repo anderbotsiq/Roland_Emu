@@ -20,6 +20,10 @@ bool scemu_mac_gui_debug(void);
 void scemu_mac_view_describe(uintptr_t view, char *out, size_t size);
 /* a view moved into another parent view: false where it is not a view or the parent is none */
 bool scemu_mac_view_reparent(uintptr_t view, uintptr_t parent);
+/* how the plugin's GL view reaches the screen (0 classic, 1 layer, 2 blit): SCEMU_GUI_MODE, else the file
+ * ~/Library/Logs/SoundCarcass/gui-mode, else a layer where a view above \p parent wants one and classic where none
+ * does; why, in words */
+int scemu_mac_gui_mode(uintptr_t parent, char *why, size_t size);
 /* a native view hidden or shown in its parent */
 void scemu_mac_view_hide(uintptr_t view, bool hidden);
 

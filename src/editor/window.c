@@ -497,6 +497,11 @@ uintptr_t editor_window_native(const editor_window_t *w)
 {
 	return qdom_window_native(w->win);
 }
+
+void editor_window_present(editor_window_t *w, int mode)
+{
+	qdom_window_present(w->win, mode);
+}
 #endif
 
 void editor_window_size(const editor_window_t *w, int *width, int *height)

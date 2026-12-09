@@ -146,49 +146,56 @@ jobs:
           exit $fail
 
       - name: "Janela do plugin num host de teste (PNG)"
-        timeout-minutes: 10
+        timeout-minutes: 15
         env:
-          # 1: o passo falha se alguma janela sair vazia (cinza)
+          # 1: o passo falha se algum caso estrito sair vazio (cinza)
           GUI_TEST_STRICT: "1"
         run: |
           H=build/scemu-mac-test-host
           O="$RUNNER_TEMP/gui-test"
           mkdir -p "$O"
-          rm -f ~/Library/Logs/SoundCarcass/plugin.log
+          rm -f ~/Library/Logs/SoundCarcass/plugin.log ~/Library/Logs/SoundCarcass/gui-mode
           C="dist/Roland_Emu/CLAP/SoundCarcass XV-3080.clap"
           V="dist/Roland_Emu/VST3/SoundCarcass XV-3080.vst3"
           fail=0
+          # t nome modo args...: modo classic, layer ou blit (SCEMU_GUI_MODE), auto = escolha automática do plugin
           t() {
-            name=$1; shift
-            echo "::group::$name"
-            "$H" "$@" --out "$O/$name.png" && r=0 || r=$?
+            name=$1; mode=$2; shift 2
+            echo "::group::$name (modo $mode)"
+            if [ "$mode" = auto ]; then
+              "$H" "$@" --seconds 5 --out "$O/$name.png" && r=0 || r=$?
+            else
+              env SCEMU_GUI_MODE="$mode" "$H" "$@" --seconds 5 --out "$O/$name.png" && r=0 || r=$?
+            fi
             echo "::endgroup::"
-            echo "$name: exit $r" | tee -a "$O/results.txt"
+            echo "$name ($mode): exit $r" | tee -a "$O/results.txt"
             [ $r -eq 0 ] || fail=1
           }
-          # informativo: um NSOpenGLView simples (vermelho) chega à tela? janela própria x filho de uma view do host,
-          # desenhado no contexto da view (como o PUGL) ou no do layer
+          # i: informativo, não reprova o passo
           i() { keep=$fail; t "$@"; fail=$keep; }
-          i gl-content-own --mode glcheck --content --gl-context own
-          i gl-child-own --mode glcheck --gl-context own
-          i gl-child-current --mode glcheck --gl-context current
-          i gl-child-layer-own --mode glcheck --layer --gl-context own
-          i gl-child-layer-layer --mode glcheck --layer --gl-context layer
-          i gl-child-layer-current --mode glcheck --layer --gl-context current
-          # a ordem do clap-wrapper no AUv2 (sem show, view fora da janela, sem timer do host) e no VST3
-          t clap-auv2-order --mode clap --order auv2 --late --no-timer --plugin "$C"
-          t clap-vst3-order --mode clap --order vst3 --plugin "$C"
-          # a view do host com layer, como a do Live
-          t clap-vst3-layer --mode clap --order vst3 --layer --plugin "$C"
-          # o AU e o VST3 de verdade, pelo clap-wrapper
-          t au-layer --mode au --au aumu:X308:ScEm --layer
-          t vst3-layer --mode vst3 --layer --plugin "$V"
+          # informativo: um NSOpenGLView simples (vermelho) chega à tela neste runner? (a GPU do CI é paravirtual:
+          # nela o swap (flushBuffer) não aparece nem numa janela própria, que num Mac de verdade funciona)
+          i gl-content-own - --mode glcheck --content --gl-context own
+          i gl-child-own - --mode glcheck --gl-context own
+          i gl-child-current - --mode glcheck --gl-context current
+          i gl-child-layer-layer - --mode glcheck --layer --gl-context layer
+          # o caso do Live: a view do host SEM layer (wantsLayer NO), janela comum; modos layer e blit, estritos
+          for m in layer blit; do
+            t clap-auv2-$m $m --mode clap --order auv2 --late --no-timer --plugin "$C"
+            t clap-vst3-$m $m --mode clap --order vst3 --plugin "$C"
+            t au-$m $m --mode au --au aumu:X308:ScEm
+            t vst3-$m $m --mode vst3 --plugin "$V"
+          done
+          # a view do host COM layer: o modo automático escolhe layer
+          t clap-vst3-superlayer-auto auto --mode clap --order vst3 --layer --plugin "$C"
+          t vst3-superlayer-auto auto --mode vst3 --layer --plugin "$V"
+          # informativo: classic (o swap do scgui) e o automático sem layer acima (= classic) não aparecem na GPU do CI
+          i clap-vst3-classic classic --mode clap --order vst3 --plugin "$C"
+          i au-auto auto --mode au --au aumu:X308:ScEm
           # informativo: o teste magenta (o fundo limpo de magenta antes do painel)
-          strict_fail=$fail
           export SCEMU_GUI_DEBUG=1
-          t magenta-vst3-layer --mode clap --order vst3 --layer --plugin "$C"
+          i magenta-vst3-layer layer --mode clap --order vst3 --plugin "$C"
           unset SCEMU_GUI_DEBUG
-          fail=$strict_fail
           cp ~/Library/Logs/SoundCarcass/plugin.log "$O/" 2>/dev/null || true
           echo "::group::plugin.log"; cat "$O/plugin.log" 2>/dev/null || true; echo "::endgroup::"
           cat "$O/results.txt"

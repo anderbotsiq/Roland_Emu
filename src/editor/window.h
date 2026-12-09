@@ -37,6 +37,8 @@ double editor_window_scale(const editor_window_t *w);
  * p magenta; its native view (an NSView) */
 void editor_window_trace(editor_window_t *w, void (*line)(void *ctx, const char *text), void *ctx, bool magenta);
 uintptr_t editor_window_native(const editor_window_t *w);
+/* how the view reaches the screen in a host's window, before it is shown (see qdom_window_present) */
+void editor_window_present(editor_window_t *w, int mode);
 #endif
 void editor_window_set_pixels(editor_window_t *w, int width, int height);
 /* what the editor keeps between sessions as it holds it now, with the ops' kept (NULL without) */

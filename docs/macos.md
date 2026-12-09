@@ -145,7 +145,23 @@ touch ~/Library/Logs/SoundCarcass/debug-gui
 - janela **magenta**: o OpenGL desenha, mas o painel não pinta;
 - janela **cinza**: nenhum desenho chega à view.
 
-Para desligar o teste: `rm ~/Library/Logs/SoundCarcass/debug-gui`. Para desligar o log, rode o DAW com
+Para desligar o teste: `rm ~/Library/Logs/SoundCarcass/debug-gui`.
+
+**Modo de apresentação** (como o painel chega à tela dentro do DAW). Há três:
+
+- `classic`: o caminho do scgui (NSOpenGLView com troca de buffer);
+- `layer`: uma camada OpenGL própria (CAOpenGLLayer);
+- `blit`: desenha fora da tela e mostra como imagem (mais pesado, até 30 quadros/s, funciona em qualquer host).
+
+Sem escolha, o plugin decide sozinho: `classic` quando nenhuma view acima dele usa camada (o caso do Live), `layer`
+quando alguma usa. Para forçar um modo, grave o nome dele no arquivo `gui-mode` e reabra a janela do plugin:
+
+```
+echo layer > ~/Library/Logs/SoundCarcass/gui-mode
+```
+
+Para voltar ao automático: `rm ~/Library/Logs/SoundCarcass/gui-mode`. O `plugin.log` diz qual modo foi usado e
+por quê. Para desligar o log, rode o DAW com
 `SCEMU_PLUGIN_LOG=0`.
 
 ## Compilar (para desenvolvedores)

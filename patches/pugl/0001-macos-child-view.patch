@@ -1,3 +1,15 @@
+diff --git a/src/mac.h b/src/mac.h
+index 733c706..d3e19c2 100644
+--- a/src/mac.h
++++ b/src/mac.h
+@@ -38,6 +38,7 @@ struct PuglInternalsImpl {
+   NSMutableArray*  registeredDropTypes;
+   uint32_t         mods;
+   bool             mouseTracked;
++  int              presentMode;  // how a GL view reaches the screen (puglMacSetPresentMode)
+ };
+ 
+ #endif // PUGL_SRC_MAC_H
 diff --git a/src/mac.m b/src/mac.m
 index c2551cf..b7c8227 100644
 --- a/src/mac.m
@@ -97,20 +109,590 @@ index c2551cf..b7c8227 100644
    return PUGL_SUCCESS;
  }
 diff --git a/src/mac_gl.m b/src/mac_gl.m
-index 57dfc41..5dbd598 100644
+index 57dfc41..e19ead4 100644
 --- a/src/mac_gl.m
 +++ b/src/mac_gl.m
-@@ -150,7 +150,13 @@ puglMacGlLeave(PuglView* view, const PuglExposeEvent* expose)
-   PuglOpenGLView* const drawView = (PuglOpenGLView*)view->impl->drawView;
+@@ -7,10 +7,33 @@
  
-   if (expose) {
--    [[drawView openGLContext] flushBuffer];
-+    if (view->parent && [drawView layer]) {
-+      // a layer-backed view in a host's: its layer takes the frame from the context once drawRect: returns, and a
-+      // swap would leave it the buffer not drawn
-+      glFlush();
+ #include <pugl/gl.h>
+ 
++#import <OpenGL/glext.h>
++#import <QuartzCore/QuartzCore.h>
++
++#include <stdlib.h>
++#include <string.h>
++
+ #ifndef __MAC_10_10
+ #  define NSOpenGLProfileVersion4_1Core NSOpenGLProfileVersion3_2Core
+ #endif
+ 
++// How a GL view reaches the screen (puglMacSetPresentMode, before the view is
++// realized):
++//   CLASSIC  an NSOpenGLView, drawn in drawRect: and swapped (pugl's own way)
++//   LAYER    a view with a CAOpenGLLayer of its own, drawn in its callback
++//   BLIT     drawn into a framebuffer object, read back, and shown as the
++//            contents of a plain layer: no GL on the screen at all
++enum { PRESENT_CLASSIC = 0, PRESENT_LAYER = 1, PRESENT_BLIT = 2 };
++
++void
++puglMacSetPresentMode(PuglView* view, int mode);
++
++void
++puglMacSetPresentMode(PuglView* view, int mode)
++{
++  view->impl->presentMode = mode;
++}
++
+ static void
+ ensureHint(PuglView* const view, const PuglViewHint hint, const int value)
+ {
+@@ -19,15 +42,9 @@ ensureHint(PuglView* const view, const PuglViewHint hint, const int value)
+   }
+ }
+ 
+-@interface PuglOpenGLView : NSOpenGLView
+-@end
+-
+-@implementation PuglOpenGLView {
+-@public
+-  PuglView* puglview;
+-}
+-
+-- (id)initWithFrame:(NSRect)frame
++// The pixel format the view's hints ask for, double-buffered or not
++static NSOpenGLPixelFormat*
++puglMacGlPixelFormat(PuglView* puglview, const bool doubleBuffer)
+ {
+   const bool compat =
+     puglview->hints[PUGL_CONTEXT_PROFILE] == PUGL_OPENGL_COMPATIBILITY_PROFILE;
+@@ -53,22 +70,52 @@ ensureHint(PuglView* const view, const PuglViewHint hint, const int value)
+                                         puglview->hints[PUGL_GREEN_BITS] +
+                                         puglview->hints[PUGL_ALPHA_BITS]);
+ 
+-  // clang-format off
+-  NSOpenGLPixelFormatAttribute pixelAttribs[17] = {
+-    NSOpenGLPFADoubleBuffer,
+-    NSOpenGLPFAAccelerated,
+-    NSOpenGLPFAOpenGLProfile, profile,
+-    NSOpenGLPFAColorSize,     colorSize,
+-    NSOpenGLPFADepthSize,     (unsigned)puglview->hints[PUGL_DEPTH_BITS],
+-    NSOpenGLPFAStencilSize,   (unsigned)puglview->hints[PUGL_STENCIL_BITS],
+-    NSOpenGLPFAMultisample,   samples ? 1U : 0U,
+-    NSOpenGLPFASampleBuffers, samples ? 1U : 0U,
+-    NSOpenGLPFASamples,       samples,
+-    0};
+-  // clang-format on
+-
+-  NSOpenGLPixelFormat* pixelFormat =
+-    [[NSOpenGLPixelFormat alloc] initWithAttributes:pixelAttribs];
++  NSOpenGLPixelFormatAttribute pixelAttribs[20];
++  unsigned                     n = 0;
++  if (doubleBuffer) {
++    pixelAttribs[n++] = NSOpenGLPFADoubleBuffer;
++  }
++  pixelAttribs[n++] = NSOpenGLPFAAccelerated;
++  pixelAttribs[n++] = NSOpenGLPFAOpenGLProfile;
++  pixelAttribs[n++] = profile;
++  pixelAttribs[n++] = NSOpenGLPFAColorSize;
++  pixelAttribs[n++] = colorSize;
++  pixelAttribs[n++] = NSOpenGLPFADepthSize;
++  pixelAttribs[n++] = (unsigned)puglview->hints[PUGL_DEPTH_BITS];
++  pixelAttribs[n++] = NSOpenGLPFAStencilSize;
++  pixelAttribs[n++] = (unsigned)puglview->hints[PUGL_STENCIL_BITS];
++  pixelAttribs[n++] = NSOpenGLPFAMultisample;
++  pixelAttribs[n++] = samples ? 1U : 0U;
++  pixelAttribs[n++] = NSOpenGLPFASampleBuffers;
++  pixelAttribs[n++] = samples ? 1U : 0U;
++  pixelAttribs[n++] = NSOpenGLPFASamples;
++  pixelAttribs[n++] = samples;
++  pixelAttribs[n++] = 0;
++
++  return [[NSOpenGLPixelFormat alloc] initWithAttributes:pixelAttribs];
++}
++
++static double
++viewScale(NSView* view)
++{
++  NSWindow* window = [view window];
++  return window ? [window backingScaleFactor]
++                : [[NSScreen mainScreen] backingScaleFactor];
++}
++
++// ---------------------------------------------------------------- CLASSIC
++
++@interface PuglOpenGLView : NSOpenGLView
++@end
++
++@implementation PuglOpenGLView {
++@public
++  PuglView* puglview;
++}
++
++- (id)initWithFrame:(NSRect)frame
++{
++  NSOpenGLPixelFormat* pixelFormat = puglMacGlPixelFormat(puglview, true);
+ 
+   if (pixelFormat) {
+     self = [super initWithFrame:frame pixelFormat:pixelFormat];
+@@ -103,14 +150,386 @@ ensureHint(PuglView* const view, const PuglViewHint hint, const int value)
+ 
+ @end
+ 
++// ---------------------------------------------------------------- LAYER
++
++@interface PuglGlLayer : CAOpenGLLayer
++@end
++
++@implementation PuglGlLayer {
++@public
++  PuglView*        puglview;
++  CGLContextObj    context;
++  CGLPixelFormatObj format;
++}
++
++- (CGLPixelFormatObj)copyCGLPixelFormatForDisplayMask:(uint32_t)mask
++{
++  (void)mask;
++  CGLRetainPixelFormat(format);
++  return format;
++}
++
++- (void)releaseCGLPixelFormat:(CGLPixelFormatObj)pf
++{
++  CGLReleasePixelFormat(pf);
++}
++
++// The view's own context, so that what is made in it outside the layer's
++// drawing (and freed at the end) is the context the layer draws in
++- (CGLContextObj)copyCGLContextForPixelFormat:(CGLPixelFormatObj)pf
++{
++  (void)pf;
++  CGLRetainContext(context);
++  return context;
++}
++
++- (void)releaseCGLContext:(CGLContextObj)ctx
++{
++  CGLReleaseContext(ctx);
++}
++
++- (BOOL)canDrawInCGLContext:(CGLContextObj)ctx
++                pixelFormat:(CGLPixelFormatObj)pf
++               forLayerTime:(CFTimeInterval)t
++                displayTime:(const CVTimeStamp*)ts
++{
++  (void)ctx;
++  (void)pf;
++  (void)t;
++  (void)ts;
++  return puglview && puglview->impl->drawView != nil;
++}
++
++- (void)drawInCGLContext:(CGLContextObj)ctx
++             pixelFormat:(CGLPixelFormatObj)pf
++            forLayerTime:(CFTimeInterval)t
++             displayTime:(const CVTimeStamp*)ts
++{
++  CGLSetCurrentContext(ctx);
++  if (puglview && puglview->impl->wrapperView) {
++    [puglview->impl->wrapperView
++      dispatchExpose:[puglview->impl->drawView bounds]];
++  }
++  CGLSetCurrentContext(ctx);
++  [super drawInCGLContext:ctx pixelFormat:pf forLayerTime:t displayTime:ts];
++}
++
++@end
++
++@interface PuglGlLayerView : NSView
++@end
++
++@implementation PuglGlLayerView {
++@public
++  PuglView*            puglview;
++  NSOpenGLPixelFormat* glFormat;
++  NSOpenGLContext*     glContext;
++}
++
++- (CALayer*)makeBackingLayer
++{
++  PuglGlLayer* layer = [PuglGlLayer layer];
++  layer->puglview    = puglview;
++  layer->context     = [glContext CGLContextObj];
++  layer->format      = [glFormat CGLPixelFormatObj];
++  [layer setAsynchronous:NO];
++  [layer setNeedsDisplayOnBoundsChange:YES];
++  [layer setOpaque:YES];
++  [layer setContentsScale:viewScale(self)];
++  return layer;
++}
++
++- (BOOL)isOpaque
++{
++  return YES;
++}
++
++- (void)setNeedsDisplay:(BOOL)flag
++{
++  [super setNeedsDisplay:flag];
++  if (flag) {
++    [[self layer] setNeedsDisplay];
++  }
++}
++
++- (void)setNeedsDisplayInRect:(NSRect)rect
++{
++  [super setNeedsDisplayInRect:rect];
++  [[self layer] setNeedsDisplay];
++}
++
++- (void)setFrameSize:(NSSize)size
++{
++  [super setFrameSize:size];
++  [(PuglWrapperView*)[self superview] setReshaped];
++  [[self layer] setNeedsDisplay];
++}
++
++- (void)viewDidMoveToWindow
++{
++  [super viewDidMoveToWindow];
++  [[self layer] setContentsScale:viewScale(self)];
++  [(PuglWrapperView*)[self superview] setReshaped];
++  [[self layer] setNeedsDisplay];
++}
++
++- (void)viewDidChangeBackingProperties
++{
++  [super viewDidChangeBackingProperties];
++  [[self layer] setContentsScale:viewScale(self)];
++  [(PuglWrapperView*)[self superview] setReshaped];
++  [[self layer] setNeedsDisplay];
++}
++
++- (void)dealloc
++{
++  [glContext release];
++  [glFormat release];
++  [super dealloc];
++}
++
++@end
++
++// ---------------------------------------------------------------- BLIT
++
++@interface PuglGlBlitView : NSView
++@end
++
++@implementation PuglGlBlitView {
++@public
++  PuglView*            puglview;
++  NSOpenGLPixelFormat* glFormat;
++  NSOpenGLContext*     glContext;
++  GLuint               fbo, color, depthStencil;
++  GLsizei              fbWidth, fbHeight;
++  CFTimeInterval       lastDraw;
++  bool                 later;
++}
++
++- (BOOL)wantsUpdateLayer
++{
++  return YES;
++}
++
++- (BOOL)isOpaque
++{
++  return YES;
++}
++
++// At most thirty frames a second: a redraw asked sooner waits for its turn
++- (void)updateLayer
++{
++  const CFTimeInterval now  = CACurrentMediaTime();
++  const CFTimeInterval wait = 1.0 / 30.0 - (now - lastDraw);
++  if (wait > 0) {
++    if (!later) {
++      later = true;
++      [self retain];
++      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * 1e9)),
++                     dispatch_get_main_queue(),
++                     ^{
++                       later = false;
++                       [self setNeedsDisplay:YES];
++                       [self release];
++                     });
++    }
++    return;
++  }
++  lastDraw = now;
++  if (puglview && puglview->impl->wrapperView) {
++    [puglview->impl->wrapperView dispatchExpose:[self bounds]];
++  }
++}
++
++- (void)setFrameSize:(NSSize)size
++{
++  [super setFrameSize:size];
++  [(PuglWrapperView*)[self superview] setReshaped];
++  [self setNeedsDisplay:YES];
++}
++
++- (void)viewDidMoveToWindow
++{
++  [super viewDidMoveToWindow];
++  [(PuglWrapperView*)[self superview] setReshaped];
++  [self setNeedsDisplay:YES];
++}
++
++- (void)viewDidChangeBackingProperties
++{
++  [super viewDidChangeBackingProperties];
++  [(PuglWrapperView*)[self superview] setReshaped];
++  [self setNeedsDisplay:YES];
++}
++
++// The framebuffer object at the view's size in pixels, bound (the context
++// current)
++- (bool)bindFramebuffer
++{
++  const double  scale  = viewScale(self);
++  const NSSize  size   = [self bounds].size;
++  const GLsizei width  = (GLsizei)lrint(size.width * scale);
++  const GLsizei height = (GLsizei)lrint(size.height * scale);
++  if (width <= 0 || height <= 0) {
++    return false;
++  }
++
++  if (!fbo || width != fbWidth || height != fbHeight) {
++    if (fbo) {
++      glDeleteFramebuffersEXT(1, &fbo);
++      glDeleteRenderbuffersEXT(1, &color);
++      glDeleteRenderbuffersEXT(1, &depthStencil);
++    }
++    glGenFramebuffersEXT(1, &fbo);
++    glGenRenderbuffersEXT(1, &color);
++    glGenRenderbuffersEXT(1, &depthStencil);
++    glBindRenderbufferEXT(GL_RENDERBUFFER_EXT, color);
++    glRenderbufferStorageEXT(GL_RENDERBUFFER_EXT, GL_RGBA8, width, height);
++    glBindRenderbufferEXT(GL_RENDERBUFFER_EXT, depthStencil);
++    glRenderbufferStorageEXT(
++      GL_RENDERBUFFER_EXT, GL_DEPTH24_STENCIL8_EXT, width, height);
++    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, fbo);
++    glFramebufferRenderbufferEXT(GL_FRAMEBUFFER_EXT,
++                                 GL_COLOR_ATTACHMENT0_EXT,
++                                 GL_RENDERBUFFER_EXT,
++                                 color);
++    glFramebufferRenderbufferEXT(GL_FRAMEBUFFER_EXT,
++                                 GL_DEPTH_ATTACHMENT_EXT,
++                                 GL_RENDERBUFFER_EXT,
++                                 depthStencil);
++    glFramebufferRenderbufferEXT(GL_FRAMEBUFFER_EXT,
++                                 GL_STENCIL_ATTACHMENT_EXT,
++                                 GL_RENDERBUFFER_EXT,
++                                 depthStencil);
++    fbWidth  = width;
++    fbHeight = height;
++  }
++
++  glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, fbo);
++  return true;
++}
++
++// What was drawn, read back and made the layer's picture
++- (void)present
++{
++  const size_t   stride = (size_t)fbWidth * 4;
++  const size_t   size   = stride * (size_t)fbHeight;
++  unsigned char* rows   = (unsigned char*)malloc(size);
++  unsigned char* image  = (unsigned char*)malloc(size);
++  if (!rows || !image) {
++    free(rows);
++    free(image);
++    return;
++  }
++
++  glPixelStorei(GL_PACK_ALIGNMENT, 1);
++  glReadPixels(0, 0, fbWidth, fbHeight, GL_RGBA, GL_UNSIGNED_BYTE, rows);
++
++  // GL's rows from the bottom
++  for (GLsizei y = 0; y < fbHeight; ++y) {
++    memcpy(image + (size_t)y * stride,
++           rows + (size_t)(fbHeight - 1 - y) * stride,
++           stride);
++  }
++  free(rows);
++
++  CFDataRef data =
++    CFDataCreateWithBytesNoCopy(NULL, image, (CFIndex)size, kCFAllocatorMalloc);
++  CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
++  CGColorSpaceRef   space    = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
++  CGImageRef        picture  = CGImageCreate((size_t)fbWidth,
++                                     (size_t)fbHeight,
++                                     8,
++                                     32,
++                                     stride,
++                                     space,
++                                     kCGImageAlphaNoneSkipLast,
++                                     provider,
++                                     NULL,
++                                     false,
++                                     kCGRenderingIntentDefault);
++  CALayer* layer = [self layer];
++  [CATransaction begin];
++  [CATransaction setDisableActions:YES];
++  [layer setContentsGravity:kCAGravityResize];
++  [layer setContentsScale:viewScale(self)];
++  [layer setContents:(id)picture];
++  [CATransaction commit];
++  CGImageRelease(picture);
++  CGColorSpaceRelease(space);
++  CGDataProviderRelease(provider);
++  CFRelease(data);
++}
++
++- (void)dropFramebuffer
++{
++  if (fbo) {
++    [glContext makeCurrentContext];
++    glDeleteFramebuffersEXT(1, &fbo);
++    glDeleteRenderbuffersEXT(1, &color);
++    glDeleteRenderbuffersEXT(1, &depthStencil);
++    fbo = color = depthStencil = 0;
++    [NSOpenGLContext clearCurrentContext];
++  }
++}
++
++- (void)dealloc
++{
++  [self dropFramebuffer];
++  [glContext release];
++  [glFormat release];
++  [super dealloc];
++}
++
++@end
++
++// ---------------------------------------------------------------- backend
++
+ static PuglStatus
+ puglMacGlCreate(PuglView* view)
+ {
+-  PuglInternals*  impl     = view->impl;
+-  PuglOpenGLView* drawView = [PuglOpenGLView alloc];
++  PuglInternals* impl  = view->impl;
++  const NSRect   frame = [impl->wrapperView bounds];
++  NSView*        drawView = nil;
++
++  if (impl->presentMode == PRESENT_LAYER || impl->presentMode == PRESENT_BLIT) {
++    // a context of its own, not a view's: single-buffered, for a layer or for
++    // a framebuffer object
++    NSOpenGLPixelFormat* format  = puglMacGlPixelFormat(view, false);
++    NSOpenGLContext*     context = format ? [[NSOpenGLContext alloc]
++                                          initWithFormat:format
++                                            shareContext:nil]
++                                          : nil;
++    if (!context) {
++      [format release];
++      return PUGL_CREATE_CONTEXT_FAILED;
++    }
++
++    if (impl->presentMode == PRESENT_LAYER) {
++      PuglGlLayerView* v = [PuglGlLayerView alloc];
++      v->puglview        = view;
++      v->glFormat        = format;
++      v->glContext       = context;
++      [v initWithFrame:frame];
++      [v setWantsLayer:YES];
++      drawView = v;
 +    } else {
-+      [[drawView openGLContext] flushBuffer];
++      PuglGlBlitView* v = [PuglGlBlitView alloc];
++      v->puglview       = view;
++      v->glFormat       = format;
++      v->glContext      = context;
++      [v initWithFrame:frame];
++      [v setWantsLayer:YES];
++      [v setLayerContentsRedrawPolicy:NSViewLayerContentsRedrawOnSetNeedsDisplay];
++      drawView = v;
++    }
++  } else {
++    PuglOpenGLView* v = [PuglOpenGLView alloc];
++    v->puglview       = view;
++    [v initWithFrame:frame];
++    drawView = v;
++  }
+ 
+-  drawView->puglview = view;
+-  [drawView initWithFrame:[impl->wrapperView bounds]];
+   if (view->hints[PUGL_RESIZABLE]) {
+     [drawView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+   } else {
+@@ -124,7 +543,7 @@ puglMacGlCreate(PuglView* view)
+ static void
+ puglMacGlDestroy(PuglView* view)
+ {
+-  PuglOpenGLView* const drawView = (PuglOpenGLView*)view->impl->drawView;
++  NSView* const drawView = view->impl->drawView;
+ 
+   [drawView removeFromSuperview];
+   [drawView release];
+@@ -133,24 +552,55 @@ puglMacGlDestroy(PuglView* view)
+ }
+ 
+ static PuglStatus
+-puglMacGlEnter(PuglView* view, const PuglExposeEvent* PUGL_UNUSED(expose))
++puglMacGlEnter(PuglView* view, const PuglExposeEvent* expose)
+ {
+-  PuglOpenGLView* const drawView = (PuglOpenGLView*)view->impl->drawView;
++  NSView* const drawView = view->impl->drawView;
+   if (!drawView) {
+     return PUGL_FAILURE;
+   }
+ 
+-  [[drawView openGLContext] makeCurrentContext];
++  switch (view->impl->presentMode) {
++  case PRESENT_LAYER:
++    [((PuglGlLayerView*)drawView)->glContext makeCurrentContext];
++    break;
++  case PRESENT_BLIT: {
++    PuglGlBlitView* const v = (PuglGlBlitView*)drawView;
++    [v->glContext makeCurrentContext];
++    if (expose && ![v bindFramebuffer]) {
++      return PUGL_FAILURE;
++    }
++    break;
++  }
++  default:
++    [[(PuglOpenGLView*)drawView openGLContext] makeCurrentContext];
++  }
+   return PUGL_SUCCESS;
+ }
+ 
+ static PuglStatus
+ puglMacGlLeave(PuglView* view, const PuglExposeEvent* expose)
+ {
+-  PuglOpenGLView* const drawView = (PuglOpenGLView*)view->impl->drawView;
+-
+-  if (expose) {
+-    [[drawView openGLContext] flushBuffer];
++  NSView* const drawView = view->impl->drawView;
++
++  switch (view->impl->presentMode) {
++  case PRESENT_LAYER:
++    if (expose) {
++      // the layer flushes and shows it once its callback returns, the context
++      // still current
++      glFlush();
++      return PUGL_SUCCESS;
++    }
++    break;
++  case PRESENT_BLIT:
++    if (expose) {
++      [(PuglGlBlitView*)drawView present];
++      glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
++    }
++    break;
++  default:
++    if (expose) {
++      [[(PuglOpenGLView*)drawView openGLContext] flushBuffer];
 +    }
    }
  
