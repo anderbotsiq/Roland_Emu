@@ -210,7 +210,8 @@ cmake --build build
 ```
 
 Os bundles saem em `build/plugins/`. A Release do CI compila com `-O2 -g`, separa os símbolos com `dsymutil`
-(o zip `Roland_Emu-dSYM`) e tira-os dos binários com `strip -S -x`. O clap-wrapper (v0.18.0), o VST3 SDK e o AudioUnitSDK são baixados na
+(o zip `Roland_Emu-dSYM`) e tira-os dos binários com `strip -S -x`. Nos plugins, os arquivos do editor (painéis,
+mapas e scripts) ficam uma vez só em `Contents/Resources/editor.pak`, e não dentro do binário de cada arquitetura. O clap-wrapper (v0.18.0), o VST3 SDK e o AudioUnitSDK são baixados na
 configuração; `-DSCEMU_MAC_WRAPPERS=OFF` gera só os CLAPs, sem baixar nada. `SCEMU_MAC_MODELS` escolhe os modelos.
 
 ## Créditos e licenças
