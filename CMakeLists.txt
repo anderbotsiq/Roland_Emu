@@ -242,7 +242,26 @@ if(TARGET pugl)
 	set(QUICKDOM_PUGL_TARGET pugl CACHE STRING "" FORCE)
 endif()
 add_subdirectory(${QUICKDOM_DIR} ${CMAKE_CURRENT_BINARY_DIR}/quickdom EXCLUDE_FROM_ALL)
-add_library(editor_host STATIC src/editor/host.c ${CMAKE_CURRENT_BINARY_DIR}/editor_bundle.c)
+if(APPLE)
+	# macOS: the editor's files apart from editor_host, built in for scgui and scemu-cli (editor_files), and for the
+	# plugins in Contents/Resources/editor.pak beside the binary (editor_files_pak): one copy in a bundle rather than
+	# one in each of its binary's architectures
+	add_library(editor_host STATIC src/editor/host.c)
+	add_library(editor_files STATIC ${CMAKE_CURRENT_BINARY_DIR}/editor_bundle.c)
+	set(EDITOR_PAK ${CMAKE_CURRENT_BINARY_DIR}/editor.pak)
+	add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/editor_bundle_pak.c ${EDITOR_PAK}
+		COMMAND ${CMAKE_COMMAND} -DBASE=${CMAKE_CURRENT_SOURCE_DIR}/src/editor "-DFILES=${EDITOR_FILE_LIST}" -DPAK=1
+		        -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/editor_bundle_pak.c -P ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/bundle.cmake
+		COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/pak.sh ${EDITOR_PAK} ${EDITOR_FILE_PATHS}
+		DEPENDS ${EDITOR_FILE_PATHS} ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/bundle.cmake
+		        ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/pak.sh
+		COMMENT "the editor's files for the plugins (editor.pak)" VERBATIM)
+	add_library(editor_files_pak STATIC ${CMAKE_CURRENT_BINARY_DIR}/editor_bundle_pak.c src/editor/pak_mac.c)
+	add_custom_target(editor_pak DEPENDS ${EDITOR_PAK})
+	add_dependencies(editor_files_pak editor_pak)
+else()
+	add_library(editor_host STATIC src/editor/host.c ${CMAKE_CURRENT_BINARY_DIR}/editor_bundle.c)
+endif()
 target_include_directories(editor_host PUBLIC src)
 target_link_libraries(editor_host PUBLIC quickdom PRIVATE qjs m)
 
@@ -348,6 +367,9 @@ endif()
 if(SCEMU_BUILD_TOOLS)
 	add_executable(scemu-cli src/cli/cli.c)
 	target_link_libraries(scemu-cli PRIVATE scemu_host editor_host scemu_rcm)
+	if(APPLE)
+		target_link_libraries(scemu-cli PRIVATE editor_files)
+	endif()
 	add_executable(scemu-names src/cli/names.c)
 	target_link_libraries(scemu-names PRIVATE scemu_host)
 endif()
@@ -389,6 +411,9 @@ if(SCEMU_BUILD_TOOLS AND TARGET editor_window AND TARGET portaudio)
 	add_executable(scgui src/scgui/scgui.c src/scgui/routes.c src/scgui/midi_io.c src/scgui/playlist.c src/scgui/audio.c
 	               src/scgui/song.c src/scgui/brush.c src/scgui/convert.c)
 	target_link_libraries(scgui PRIVATE scemu_host editor_window scemu_rcm portaudio portmidi)
+	if(APPLE)
+		target_link_libraries(scgui PRIVATE editor_files)
+	endif()
 	target_include_directories(scgui PRIVATE thirdparty/portmidi/porttime)
 	if(APPLE)
 		# scgui.app: Retina's pixels, the microphone's prompt for the inputs
@@ -424,7 +449,7 @@ if(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host AND APPLE)
 	# what every model's plugin is built of
 	add_library(scemu_clap INTERFACE)
 	target_include_directories(scemu_clap INTERFACE thirdparty/clap/include)
-	target_link_libraries(scemu_clap INTERFACE scemu_host editor_window)
+	target_link_libraries(scemu_clap INTERFACE scemu_host editor_window editor_files_pak)
 	target_compile_definitions(scemu_clap INTERFACE SCEMU_ID_PREFIX="${SCEMU_MAC_BUNDLE_PREFIX}" SCEMU_VERSION_TEXT="${SCEMU_MAC_VERSION}")
 	if(SCEMU_MAC_WRAPPERS)
 		# the VST3 SDK and the AudioUnitSDK, built in this directory, are C++17
@@ -441,6 +466,17 @@ if(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host AND APPLE)
 		FetchContent_MakeAvailable(clap-wrapper)
 		set(SCEMU_MAC_FORMATS CLAP VST3 AUV2)
 	endif()
+	# the editor's files into a plugin's bundle, beside its binary (pak_mac.c reads them)
+	function(scemu_mac_add_pak target)
+		if(TARGET ${target})
+			add_dependencies(${target} editor_pak)
+			add_custom_command(TARGET ${target} POST_BUILD
+				COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Resources"
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different ${EDITOR_PAK}
+				        "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Resources/editor.pak"
+				VERBATIM)
+		endif()
+	endfunction()
 	foreach(model ${SCEMU_MAC_MODELS})
 		set(name "SoundCarcass ${SCEMU_MAC_NAME_${model}}")
 		if(SCEMU_MAC_WRAPPERS)
@@ -464,6 +500,9 @@ if(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host AND APPLE)
 				AUV2_MANUFACTURER_CODE ${SCEMU_MAC_AU_MANUFACTURER}
 				AUV2_SUBTYPE_CODE ${SCEMU_MAC_AU_${model}}
 				AUV2_INSTRUMENT_TYPE aumu)
+			foreach(format clap vst3 auv2)
+				scemu_mac_add_pak(scemu_${model}_${format})
+			endforeach()
 		else()
 			# SoundCarcass XV-3080.clap/Contents/MacOS/SoundCarcass XV-3080, only clap_entry leaving it
 			set(t scemu_clap_${model})
@@ -482,6 +521,7 @@ if(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host AND APPLE)
 				C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 			target_link_options(${t} PRIVATE
 				-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/src/plugin/clap_exports_macos.txt -Wl,-dead_strip)
+			scemu_mac_add_pak(${t})
 		endif()
 	endforeach()
 	# the CI's host: the plugin's view inside a host's window, and a picture of it (tools/mac-test-host/main.mm)

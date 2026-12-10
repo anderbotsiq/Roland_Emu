@@ -20,6 +20,10 @@ typedef struct editor_file
 extern const editor_file_t editor_bundle[];
 extern const size_t editor_bundle_count;
 extern const editor_file_t about_bundle[];
+#ifdef __APPLE__
+/* the n-th file's bytes: built in (scgui, scemu-cli), or from the plugin bundle's editor.pak (pak_mac.c) */
+extern const unsigned char *editor_bundle_load(size_t n);
+#endif
 extern const size_t about_bundle_count;
 
 /* a stream of MIDI cut into whole messages, each handed to a global of the editor's */
@@ -67,7 +71,11 @@ static const unsigned char *find(const editor_host_t *h, const char *name, size_
 		if (!strcmp(editor_bundle[n].name, name))
 		{
 			*size = editor_bundle[n].size;
+#ifdef __APPLE__
+			return editor_bundle_load(n);
+#else
 			return editor_bundle[n].data;
+#endif
 		}
 	for (size_t n = 0; n < about_bundle_count; n++)
 		if (!strcmp(about_bundle[n].name, name))

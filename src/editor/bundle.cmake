@@ -1,27 +1,44 @@
 # The editor's files built into the binary, for host.c and text.c:
-#   cmake -DBASE=<dir> -DFILES=<path,path...> -DOUTPUT=<file.c> [-DNAME=editor_bundle] -P bundle.cmake
+#   cmake -DBASE=<dir> -DFILES=<path,path...> -DOUTPUT=<file.c> [-DNAME=editor_bundle] [-DPAK=1] -P bundle.cmake
 # defines NAME[] ({ name, data, size }, a file each by its path under BASE, or NAME=PATH a file elsewhere by the name
-# given) and NAME_count.
+# given), NAME_count and NAME_load(n), the n-th file's bytes (each with a NUL after it, not counted in its size).
+# With PAK the files are not built in: data is NULL, NAME_offset[n] is where the n-th is in the file pak.sh makes of
+# them in the same order (each followed by a NUL), and NAME_load is the loader's (pak_mac.c).
 string(REPLACE "," ";" FILES "${FILES}")
 if(NOT NAME)
 	set(NAME editor_bundle)
 endif()
 set(body "#include <stddef.h>\ntypedef struct { const char *name; const unsigned char *data; size_t size; } editor_file_t;\n")
 set(table "")
+set(offsets "")
 set(n 0)
+set(at 0)
 foreach(f ${FILES})
 	set(path "${BASE}/${f}")
 	if(f MATCHES "^([^=]+)=(.+)$")
 		set(f "${CMAKE_MATCH_1}")
 		set(path "${CMAKE_MATCH_2}")
 	endif()
-	file(READ "${path}" hex HEX)
-	string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
-	string(REGEX REPLACE "(0x[0-9a-f][0-9a-f],){24}" "\\0\n" bytes "${bytes}")
-	string(APPEND body "static const unsigned char file${n}[] = {\n${bytes}0x00\n};\n")
-	string(APPEND table "\t{ \"${f}\", file${n}, sizeof(file${n}) - 1 },\n")
+	if(PAK)
+		file(SIZE "${path}" size)
+		string(APPEND table "\t{ \"${f}\", NULL, ${size} },\n")
+		string(APPEND offsets "\t${at},\n")
+		math(EXPR at "${at} + ${size} + 1")
+	else()
+		file(READ "${path}" hex HEX)
+		string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
+		string(REGEX REPLACE "(0x[0-9a-f][0-9a-f],){24}" "\\0\n" bytes "${bytes}")
+		string(APPEND body "static const unsigned char file${n}[] = {\n${bytes}0x00\n};\n")
+		string(APPEND table "\t{ \"${f}\", file${n}, sizeof(file${n}) - 1 },\n")
+	endif()
 	math(EXPR n "${n} + 1")
 endforeach()
 string(APPEND body "const editor_file_t ${NAME}[] = {\n${table}};\nconst size_t ${NAME}_count = ${n};\n")
+if(PAK)
+	string(APPEND body "const size_t ${NAME}_offset[] = {\n${offsets}\t${at}\n};\nconst size_t ${NAME}_pak_size = ${at};\n")
+else()
+	string(APPEND body "const unsigned char *${NAME}_load(size_t n);\n"
+	                   "const unsigned char *${NAME}_load(size_t n)\n{\n\treturn ${NAME}[n].data;\n}\n")
+endif()
 file(WRITE "${OUTPUT}.tmp" "${body}")
 file(COPY_FILE "${OUTPUT}.tmp" "${OUTPUT}" ONLY_IF_DIFFERENT)

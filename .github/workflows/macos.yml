@@ -81,6 +81,10 @@ jobs:
           cp docs/macos.md "$D/LEIA-ME.md" || true
           cp LICENSE "$D/LICENSE.txt"
           set +x
+          # os arquivos do editor (editor.pak) em cada plugin, ao lado do binário
+          for b in "$D"/CLAP/*.clap "$D"/VST3/*.vst3 "$D"/Components/*.component; do
+            [ -s "$b/Contents/Resources/editor.pak" ] || { echo "::error::sem editor.pak em $b"; exit 1; }
+          done
           # os símbolos de depuração num .dSYM à parte (para ler um relatório de travamento), e os binários sem eles
           S=dist/Roland_Emu-dSYM
           mkdir -p "$S"
