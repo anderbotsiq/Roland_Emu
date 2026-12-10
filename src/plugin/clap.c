@@ -248,7 +248,12 @@ static unsigned mac_serial(instance_t *in)
 }
 
 #define MACNOTE(in, ...) mac_log_line((in), __VA_ARGS__)
-#define MACLOG(in, ...)                    \n	do                                     \n	{                                      \n		if ((in)->verbose)                 \n			mac_log_line((in), __VA_ARGS__); \n	} while (0)
+#define MACLOG(in, ...)                      \
+	do                                       \
+	{                                        \
+		if ((in)->verbose)                   \
+			mac_log_line((in), __VA_ARGS__); \
+	} while (0)
 __attribute__((format(printf, 2, 3))) static void mac_log_line(instance_t *in, const char *fmt, ...)
 {
 	char msg[1536];
