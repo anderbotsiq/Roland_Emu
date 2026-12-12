@@ -375,6 +375,11 @@ if(SCEMU_BUILD_TOOLS)
 	# the JUNO-DS's renumbered SRX boards, on images the test makes (no ROMs)
 	add_executable(scemu-test-boards EXCLUDE_FROM_ALL tools/test-boards/main.c)
 	target_link_libraries(scemu-test-boards PRIVATE scemu_host sljit)
+	if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		# the machines' share of a core, block by block (docs/zynthian.md)
+		add_executable(scemu-bench EXCLUDE_FROM_ALL tools/zynthian/bench.c)
+		target_link_libraries(scemu-bench PRIVATE scemu_host sljit m)
+	endif()
 endif()
 
 # the editor in a window of its own: quickdom's PUGL view

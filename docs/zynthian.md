@@ -60,3 +60,65 @@ alguns nomes conhecidos.  Falta confirmar com uma atualização de verdade (Fase
 
 Pasta de cada modelo: `/zynthian/zynthian-my-data/files/roland-xv/<modelo>/` (`xv3080`, `xv5080`, `fantom`).  Os
 arquivos são reconhecidos pelo conteúdo; a lista está em [roms.md](roms.md).  Nenhuma ROM vai para este repositório.
+
+## Fase 1: o XV-3080 cabe? (medido em 2026-12-12)
+
+**Não no pior caso, como está.**  O critério é 60% de um núcleo (fator 1,7 sobre o tempo real); com as 128 vozes
+tocando, o XV-3080 toma de 71% a 81%.  O XV-5080 e o Fantom não foram medidos: faltam as ROMs.
+
+Build `-O3 -mcpu=native`, 2,4 GHz, sem throttling, até 60 °C (67 °C compilando), blocos de 128 amostras a 48 kHz
+(2667 µs) pelo mesmo resampler dos plugins, com o zynthian-ui e o jackd rodando.  Boot do aparelho: 3 s.
+
+| teste | vozes (média) | núcleo | fator | bloco mediano | pior bloco | blocos atrasados |
+|---|---|---|---|---|---|---|
+| leve: um patch | 3 | 23% | 4,3 | 22% do prazo | 77% | nenhum |
+| pesado, 16 partes, conjunto 0 | 127 | 78% | 1,29 | 78% | 140% | 0,9% |
+| pesado, conjunto 1 | 128 | 71% | 1,41 | 72% | 141% | 0,3% |
+| pesado, conjunto 2 | 127 | 73% | 1,37 | 73% | 126% | 0,3% |
+| pesado, conjunto 3 | 127 | 74% | 1,36 | 75% | 125% | 0,3% |
+
+Pelo `scemu-cli`, 60 s de um patch só: 15 s de CPU no leve e 42 s no pesado, com uns 3 s de boot dentro.
+
+Por número de vozes:
+
+| vozes | 0–15 | 16 | 32 | 48 | 64 | 80 | 96 | 112 | 128 |
+|---|---|---|---|---|---|---|---|---|---|
+| núcleo | 31% | 37% | 47% | 53% | 59% | 66% | 71% | 75% | 75% |
+
+Com `--no-jit` (só o SH-2 muda): 40% no leve e 265% no pesado.  Não serve como alternativa.
+
+### Onde vai o tempo (pesado, conjunto 0)
+
+| parte | do total | pontos de um núcleo |
+|---|---|---|
+| geração das vozes, os dois chips XP, em C | 41% | 32 |
+| SH-2: código do JIT e periféricos | 34% | 27 |
+| DSP de efeitos, código do JIT | 19% | 14,5 |
+| resampler 32 → 48 kHz | 3% | 2,5 |
+
+O código do SH-2 é o do JIT que não está no DSP no fim do teste; pode levar junto um pouco de DSP já trocado.
+
+### O que foi tentado
+
+| medida | resultado |
+|---|---|
+| LTO | nada |
+| PGO (compilar com o perfil de uso) | uns 5% menos CPU, áudio idêntico bit a bit; o `ld` do aparelho quebra na coleta, o `ld.gold` não |
+| buffer de 256 | mesma CPU; blocos atrasados caem para 0,1% a 0,4% |
+| ida e volta entre dois núcleos | 0,19 µs (99,9%: 0,28 µs), contra 31 µs de uma amostra |
+
+### Repetir
+
+```
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS_RELEASE="-O3 -mcpu=native -DNDEBUG" -DSCEMU_BUILD_PLUGIN=OFF
+cmake --build build --target scemu-cli scemu-names scemu-bench -j4
+python3 tools/zynthian/make_bench_midi.py /root/bench
+build/scemu-bench /zynthian/zynthian-my-data/files/roland-xv/xv3080 /root/bench/heavy0.mid --perform
+```
+
+Cuidados:
+
+- **Economia de energia**: depois de 20 minutos sem toque nem MIDI (`ZYNTHIAN_UI_POWER_SAVE_MINUTES`), o Zynthian
+  passa o governor para `powersave`, 1,5 GHz, e tudo fica 1,6 vez mais lento.  Medir com ele acordado.
+- **`perf`**: não instalar o pacote `linux-perf` pelo apt, que traz um kernel novo junto.  Baixar com `apt-get
+  download` e extrair com `dpkg -x` numa pasta.
