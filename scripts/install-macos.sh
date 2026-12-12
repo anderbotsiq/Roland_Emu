@@ -1,8 +1,9 @@
 #!/bin/bash
-# Instala (ou remove) os plugins SoundCarcass — XV-3080, XV-5080 e Fantom FA-76 — no seu usuário do Mac.
+# Instala (ou remove) o plugin SoundCarcass XV-3080 no seu usuário do Mac.
 #
-#   bash install-macos.sh            instala CLAP, VST3, AU (e o scgui.app em ~/Applications)
-#   bash install-macos.sh --remove   remove tudo o que este script instala
+#   bash install-macos.sh            instala CLAP, VST3, AU (e o scgui.app em ~/Applications), e tira os plugins
+#                                    XV-5080 e Fantom das versões até a 0.3.0, se estiverem instalados
+#   bash install-macos.sh --remove   remove tudo o que este script instala (e o que as versões antigas instalavam)
 #
 # Roda NO MAC, a partir da pasta Roland_Emu que veio no zip. Não precisa de senha de administrador:
 # tudo vai para ~/Library/Audio/Plug-Ins e ~/Applications. Não instala ROMs.
@@ -12,6 +13,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 plugins="$HOME/Library/Audio/Plug-Ins"
 apps="$HOME/Applications"
 names=("SoundCarcass XV-3080" "SoundCarcass XV-5080" "SoundCarcass Fantom FA-76")
+# os que o pacote trazia até a v0.3.0 e não traz mais
+old=("SoundCarcass XV-5080" "SoundCarcass Fantom FA-76")
 
 say() { printf '%s\n' "$*"; }
 
@@ -56,6 +59,21 @@ if [ "$found" = 0 ]; then
 	exit 1
 fi
 
+# os plugins das versões antigas que este pacote não traz mais
+removed=0
+for n in "${old[@]}"; do
+	for b in "$plugins/CLAP/$n.clap" "$plugins/VST3/$n.vst3" "$plugins/Components/$n.component"; do
+		[ -e "$b" ] || continue
+		# se o pacote o traz (uma compilação com mais modelos), ele acabou de ser instalado
+		[ -e "$here/$(basename "$(dirname "$b")")/$(basename "$b")" ] && continue
+		[ "$removed" = 0 ] && say "" && say "Removendo os plugins antigos que não fazem mais parte do pacote..."
+		rm -rf "$b"
+		removed=$((removed + 1))
+		say "  removido  $b"
+	done
+done
+[ "$removed" = 0 ] && say "" && say "Nenhum plugin antigo (XV-5080, Fantom) para remover."
+
 # o macOS guarda uma lista de AUs; isto o obriga a ler os novos
 killall -9 AudioComponentRegistrar 2>/dev/null || true
 
@@ -65,7 +83,7 @@ say ""
 say "Pronto. Agora:"
 say "  1. Coloque as ROMs em ~/.mame/roms (veja LEIA-ME.md, seção ROMs)."
 say "     Para abrir a pasta:  open ~/.mame/roms"
-say "  2. Abra o seu DAW e procure por 'SoundCarcass' (fabricante 'SoundCarcass Mac')."
+say "  2. Abra o seu DAW e procure por 'SoundCarcass XV-3080' (fabricante 'SoundCarcass Mac')."
 say "     Logic/GarageBand usam o AU; Reaper usa CLAP, VST3 ou AU; Ableton usa VST3 ou AU."
-say "  3. Se o DAW não mostrar os plugins, peça a ele para reescanear (no Logic: reabrir;"
+say "  3. Se o DAW não mostrar o plugin, peça a ele para reescanear (no Logic: reabrir;"
 say "     o Gerenciador de Plug-ins pode precisar de 'Reset & Rescan')."

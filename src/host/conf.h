@@ -240,6 +240,9 @@ typedef struct scgui_profile
  * name, without '/' or ".conf", in the profiles' directory; else the path itself); false without a home */
 bool scgui_settings_path(char *out, size_t size);
 bool scgui_keys_path(char *out, size_t size);
+/* the plugin's: what a new instrument of a model starts from (plugin/clap.c), plugin-default-MODEL.conf beside the
+ * settings, and its battery memory, the same name with .nvram */
+bool scgui_plugin_default_path(const char *model, bool memory, char *out, size_t size);
 /* keys.conf written whole with the text the editor hands over (the line after "keys-write") */
 bool scgui_keys_save(const char *text);
 bool scgui_profiles_dir(char *out, size_t size);

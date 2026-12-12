@@ -155,6 +155,7 @@ typedef struct instance
 	char panel[8];
 	bool editor_shown;
 	char *kept_text;
+	const char *origin;            /* where its settings came from: "factory", "default" (the player's, default_load) or "project" */
 	char pending[16];              /* what the MACHINE page asked for that waits for its call to end: restart, reset */
 	/* the sound: the resampler, made and freed against the process under the lock */
 	pthread_mutex_t lock;
@@ -443,6 +444,7 @@ typedef struct board_ids
 {
 	bool known[BOARD_SLOTS];
 	scemu_board_info_t info[BOARD_SLOTS];
+	char shown[BOARD_SLOTS][128];  /* its name in full, where the default's file tells it */
 } board_ids_t;
 
 static void board_path(const scgui_profile_t *p, int slot, char *out, size_t size)
@@ -501,6 +503,240 @@ static void profile_found(instance_t *in, scgui_profile_t *p, const board_ids_t 
 				snprintf(p->pcm_card, sizeof(p->pcm_card), "%s", found);
 		}
 	}
+}
+
+/* a line each, "SLOT KIND NUMBER NAME", led by `lead`, of the boards a profile has */
+static size_t board_ids_text(const scgui_profile_t *p, const char *lead, char *text, size_t size)
+{
+	size_t used = 0;
+	text[0] = 0;
+	for (int slot = 0; slot < BOARD_SLOTS; slot++)
+	{
+		char path[1024];
+		scemu_board_info_t info;
+		board_path(p, slot, path, sizeof(path));
+		if (path[0] && scemu_board_identify_file(path, &info) && used + 160 < size)
+			used += (size_t)snprintf(text + used, size - used, "%s%d\t%d\t%u\t%s\n", lead, slot, (int)info.kind, info.number, info.name);
+	}
+	return used;
+}
+
+/* a board's name in full, as the page has it: "SRX-05: Supreme Dance", or what its header says */
+static bool board_shown(const char *path, char *out, size_t size)
+{
+	scemu_board_info_t info;
+	if (!scemu_board_identify_file(path, &info))
+		return false;
+	if (info.label[0])
+		snprintf(out, size, "%s%s%s", info.label, info.title[0] ? ": " : "", info.title);
+	else if (info.name[0])
+		snprintf(out, size, "%s", info.name);
+	else
+	{
+		const char *name = strrchr(path, '/');
+		snprintf(out, size, "%.*s", (int)size - 1, name ? name + 1 : path);
+	}
+	return true;
+}
+
+static void board_ids_take(board_ids_t *ids, const char *line)
+{
+	int slot, kind, at = 0;
+	unsigned number;
+	if (sscanf(line, "%d\t%d\t%u%n", &slot, &kind, &number, &at) != 3 || slot < 0 || slot >= BOARD_SLOTS)
+		return;
+	/* the name after its tab, which a board's header may have none of */
+	const char *name = line + at + (line[at] == '\t');
+	ids->known[slot] = true;
+	ids->info[slot].kind = (scemu_slot_kind_t)kind;
+	ids->info[slot].number = number;
+	snprintf(ids->info[slot].name, sizeof(ids->info[slot].name), "%.*s", (int)strcspn(name, "\r\n"), name);
+}
+
+/* ---------------------------------------------------------------- the player's default */
+
+/* What a new instrument starts from where the player has saved it (the MACHINE page's button): a profile as scgui's
+ * files are, whole paths in it, and in comment lines what its boards are, as a project keeps them.  A project's own
+ * state always stands in its place.  Its battery memory, where the player asked for it, is the file beside it, its size
+ * and CRC in a comment too: another file there is not given to the machine, which would refuse to start on it. */
+#define DEFAULT_BOARD "# board "
+#define DEFAULT_SHOWN "# name "
+#define DEFAULT_MEMORY "# memory "
+
+/* the default read into *p, its boards found on this computer: one that is nowhere is taken out of it and told in
+ * `missing` by its slot, `ids` saying which it was; its battery memory into *nvram where that is asked for (malloc'd,
+ * NULL without one); false without a default, or with one that cannot be read */
+static bool default_load(instance_t *in, scgui_profile_t *p, board_ids_t *ids, bool missing[BOARD_SLOTS],
+                         uint8_t **nvram, size_t *nvram_size)
+{
+	unsigned long want_size = 0, want_crc = 0;
+	*nvram = NULL;
+	*nvram_size = 0;
+	char path[1024], err[2048];
+	size_t size = 0;
+	memset(ids, 0, sizeof(*ids));
+	memset(missing, 0, BOARD_SLOTS * sizeof(*missing));
+	if (!scgui_plugin_default_path(in->info->name, false, path, sizeof(path)) || !is_file(path))
+		return false;
+	char *file = scemu_file_load(path, &size), *text = file ? realloc(file, size + 1) : NULL;
+	if (!text)
+	{
+		free(file);
+		return false;
+	}
+	text[size] = 0;
+	if (!scgui_profile_parse(p, "", text, err, sizeof(err)) || strcmp(p->model, in->info->name))
+	{
+		logf_(in, CLAP_LOG_WARNING, "%s: %s is not this instrument's: a new one starts from the factory's", in->info->title, path);
+		free(text);
+		return false;
+	}
+	for (const char *at = text; at; at = strchr(at, '\n') ? strchr(at, '\n') + 1 : NULL)
+		if (!strncmp(at, DEFAULT_BOARD, strlen(DEFAULT_BOARD)))
+			board_ids_take(ids, at + strlen(DEFAULT_BOARD));
+		else if (!strncmp(at, DEFAULT_SHOWN, strlen(DEFAULT_SHOWN)))
+		{
+			int slot;
+			char shown[128];
+			if (sscanf(at + strlen(DEFAULT_SHOWN), "%d\t%127[^\r\n]", &slot, shown) == 2 && slot >= 0 && slot < BOARD_SLOTS)
+				snprintf(ids->shown[slot], sizeof(ids->shown[slot]), "%s", shown);
+		}
+		else if (!strncmp(at, DEFAULT_MEMORY, strlen(DEFAULT_MEMORY)))
+			sscanf(at + strlen(DEFAULT_MEMORY), "%lu %lx", &want_size, &want_crc);
+	free(text);
+	if (want_size && scgui_plugin_default_path(in->info->name, true, path, sizeof(path)) && is_file(path))
+	{
+		*nvram = scemu_file_load(path, nvram_size);
+		if (*nvram && (*nvram_size != want_size || crc32(0, *nvram, (uInt)*nvram_size) != want_crc))
+		{
+			logf_(in, CLAP_LOG_WARNING, "%s: %s is not the memory the default was saved with: left out", in->info->title, path);
+			free(*nvram);
+			*nvram = NULL;
+			*nvram_size = 0;
+		}
+	}
+	profile_taken(p);
+	snprintf(p->name, sizeof(p->name), "%s", in->info->title);
+	profile_found(in, p, ids);
+	for (int slot = 0; slot < BOARD_SLOTS; slot++)
+	{
+		board_path(p, slot, path, sizeof(path));
+		if (!path[0] || is_file(path))
+			continue;
+		missing[slot] = true;
+		if (!ids->shown[slot][0])
+		{
+			const char *name = strrchr(path, '/');
+			snprintf(ids->shown[slot], sizeof(ids->shown[slot]), "%.*s", (int)sizeof(ids->shown[slot]) - 1, name ? name + 1 : path);
+		}
+		logf_(in, CLAP_LOG_WARNING, "%s: the default's board %s is not found (%s): left out", in->info->title, ids->shown[slot], path);
+		if (slot < SCGUI_BOARDS)
+			p->board[slot][0] = 0;
+		else
+			p->pcm_card[0] = 0;
+	}
+	return true;
+}
+
+/* a new instrument made the default's */
+static void default_take(instance_t *in)
+{
+	scgui_profile_t p;
+	board_ids_t ids;
+	bool missing[BOARD_SLOTS];
+	if (!default_load(in, &p, &ids, missing, &in->given_nvram, &in->given_nvram_size))
+		return;
+	in->kept = p;
+	in->origin = "default";
+	params_from_profile(in, &p);
+}
+
+/* "default-save 0|1": these settings kept as the default, with 1 the battery memory too */
+static const char *default_save(instance_t *in, bool memory)
+{
+	char path[1024], nvram_path[1024];
+	if (!scgui_plugin_default_path(in->info->name, false, path, sizeof(path))
+	    || !scgui_plugin_default_path(in->info->name, true, nvram_path, sizeof(nvram_path)))
+		return "não achei a sua pasta de usuário para gravar o padrão";
+	size_t size = 0;
+	uint8_t *nvram = memory ? scmachine_nvram(in->mc, &size) : NULL;
+	if (memory && !nvram)
+		return "a memória USER só pode ser guardada com o aparelho funcionando";
+	scgui_profile_t p = in->kept;
+	profile_from_params(in, &p);
+	profile_taken(&p);
+	char *text = malloc(2 * PROFILE_TEXT);
+	bool ok = text != NULL;
+	if (ok)
+	{
+		scgui_profile_text(&p, text, PROFILE_TEXT);
+		size_t n = strlen(text);
+		n += board_ids_text(&p, DEFAULT_BOARD, text + n, PROFILE_TEXT / 2);
+		for (int slot = 0; slot < BOARD_SLOTS; slot++)
+		{
+			char shown[128];
+			board_path(&p, slot, path, sizeof(path));
+			if (path[0] && board_shown(path, shown, sizeof(shown)))
+				n += (size_t)snprintf(text + n, 2 * PROFILE_TEXT - n, DEFAULT_SHOWN "%d\t%s\n", slot, shown);
+		}
+		scgui_plugin_default_path(in->info->name, false, path, sizeof(path));
+		if (nvram)
+			snprintf(text + n, 2 * PROFILE_TEXT - n, DEFAULT_MEMORY "%lu %08lx\n", (unsigned long)size, (unsigned long)crc32(0, nvram, (uInt)size));
+		/* the memory first: a default is whole once its profile is there */
+		if (nvram)
+			ok = scgui_write_file(nvram_path, nvram, size);
+		else
+			remove(nvram_path);
+		ok = ok && scgui_write_file(path, text, strlen(text));
+	}
+	free(text);
+	free(nvram);
+	return ok ? NULL : "não consegui gravar o arquivo do padrão";
+}
+
+static const char *default_clear(instance_t *in)
+{
+	char path[1024];
+	for (int memory = 0; memory < 2; memory++)
+		if (scgui_plugin_default_path(in->info->name, memory != 0, path, sizeof(path)) && is_file(path) && remove(path))
+			return "não consegui apagar o arquivo do padrão";
+	return NULL;
+}
+
+/* "default": { origin, saved, memory, path, boards: [{ slot, missing, name }] } */
+static char *answer_default(instance_t *in)
+{
+	scgui_profile_t p;
+	board_ids_t ids;
+	bool missing[BOARD_SLOTS];
+	char path[1024] = "";
+	uint8_t *nvram;
+	size_t size;
+	const bool saved = default_load(in, &p, &ids, missing, &nvram, &size);
+	const bool memory = nvram != NULL;
+	free(nvram);
+	scgui_plugin_default_path(in->info->name, false, path, sizeof(path));
+	sctext_t t = { 0 };
+	sctext_put(&t, "{\"origin\":\"%s\",\"saved\":%s,\"memory\":%s,\"path\":", in->origin, saved ? "true" : "false",
+	           memory ? "true" : "false");
+	sctext_str(&t, path);
+	sctext_put(&t, ",\"boards\":[");
+	bool first = true;
+	for (int slot = 0; saved && slot < BOARD_SLOTS; slot++)
+	{
+		board_path(&p, slot, path, sizeof(path));
+		if (!path[0] && !missing[slot])
+			continue;
+		if (!missing[slot] && !board_shown(path, ids.shown[slot], sizeof(ids.shown[slot])))
+			snprintf(ids.shown[slot], sizeof(ids.shown[slot]), "?");
+		sctext_put(&t, "%s{\"slot\":\"%s\",\"missing\":%s,\"name\":", first ? "" : ",",
+		           slot < SCGUI_BOARDS ? (const char[]){ (char)('A' + slot), 0 } : "PCM", missing[slot] ? "true" : "false");
+		sctext_str(&t, ids.shown[slot]);
+		sctext_put(&t, "}");
+		first = false;
+	}
+	sctext_put(&t, "]}");
+	return t.s;
 }
 
 /* ---------------------------------------------------------------- the machine */
@@ -1093,6 +1329,9 @@ static bool plugin_init(const clap_plugin_t *plugin)
 	scmachine_init(in->mc, &in->settings, &hooks);
 	in->mc->keeps_memory = true;
 	profile_defaults(in, &in->kept);
+	in->origin = "factory";
+	/* the player's own default, where one is saved; a project's state, given later, stands in its place */
+	default_take(in);
 	in->mc->profile = in->kept;
 	in->card_wanted = in->info->sockets.data_card && strcmp(in->info->sockets.data_card_kind, "SmartMedia");
 	return true;
@@ -1401,16 +1640,7 @@ static bool state_save(const clap_plugin_t *plugin, const clap_ostream_t *stream
 	if (roms_found_text(running.model, in->mc->romdir, text, PROFILE_TEXT))
 		ok = ok && put_chunk(stream, "ROMS", text, strlen(text));
 	/* the boards: a line each, "SLOT KIND NUMBER NAME" */
-	size_t used = 0;
-	text[0] = 0;
-	for (int slot = 0; slot < BOARD_SLOTS; slot++)
-	{
-		char path[1024];
-		scemu_board_info_t info;
-		board_path(&running, slot, path, sizeof(path));
-		if (path[0] && scemu_board_identify_file(path, &info) && used < PROFILE_TEXT - 64)
-			used += (size_t)snprintf(text + used, PROFILE_TEXT - used, "%d\t%d\t%u\t%s\n", slot, (int)info.kind, info.number, info.name);
-	}
+	const size_t used = board_ids_text(&running, "", text, PROFILE_TEXT);
 	if (used)
 		ok = ok && put_chunk(stream, "BRDS", text, used);
 	const char *edit = editor_kept(in);
@@ -1574,18 +1804,7 @@ static bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream
 				apply_param(in, (int)k, get_f64(body + 8 * k), false);
 		else if (!memcmp(tag, "BRDS", 4) && text)
 			for (char *save = NULL, *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save))
-			{
-				int slot, kind;
-				unsigned number;
-				char name[64];
-				if (sscanf(line, "%d\t%d\t%u\t%63[^\n]", &slot, &kind, &number, name) == 4 && slot >= 0 && slot < BOARD_SLOTS)
-				{
-					ids.known[slot] = true;
-					ids.info[slot].kind = (scemu_slot_kind_t)kind;
-					ids.info[slot].number = number;
-					snprintf(ids.info[slot].name, sizeof(ids.info[slot].name), "%s", name);
-				}
-			}
+				board_ids_take(&ids, line);
 		else if (!memcmp(tag, "VIEW", 4) && text)
 		{
 			char panel[16] = "";
@@ -1629,6 +1848,7 @@ static bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream
 		profile_found(in, &kept, &ids);
 	in->kept = has_kept ? kept : running;
 	in->mc->profile = running;
+	in->origin = "project";
 	if (in->window)
 	{
 		/* the editor started again on the new machine, with what the project keeps */
@@ -1970,6 +2190,12 @@ static char *op_machine(void *user, const char *request)
 		snprintf(in->pending, sizeof(in->pending), "%s", word);
 		return sctext_answer(NULL);
 	}
+	if (!strcmp(word, "default"))
+		return answer_default(in);
+	if (!strcmp(word, "default-save"))
+		return sctext_answer(default_save(in, arg[0] == '1'));
+	if (!strcmp(word, "default-clear"))
+		return sctext_answer(default_clear(in));
 	if (!strcmp(word, "protect"))
 	{
 		if (!scmachine_ready(mc) || !scemu_has_data_card(mc->m) || !param_has(in, PARAM_PROTECT))

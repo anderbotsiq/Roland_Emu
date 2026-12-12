@@ -57,6 +57,7 @@ const brk = (path) => String(path || '').replace(/\//g, '/\u200b');
 // their history, a note
 const M = {
 	info: null, draft: null, roms: null, note: '', other: {},
+	def: null, defAt: 0, defMemory: null,
 	undo: [], redo: [], seen: new WeakSet(), replaying: false, last: null, lastAt: 0, checks: new Map(),
 };
 const changed = signal();
@@ -561,6 +562,57 @@ function boards(ctx) {
 	return section('WAVE EXPANSION', `${sockets(d.model).length} sockets`, sockets(d.model).map(socket),
 		hardware(d.model).pcm_card ? card() : null,
 		h('div', { class: 'hint' }, `Images found in ${brk(info.board_dir)}.`));
+}
+
+// what a new instance of the plugin starts from: the player's own default where one is saved, else the factory's; asked
+// for as the page is opened and when it changes, for the boards are looked for
+function newInstances(ctx) {
+	if (!plugin())
+		return null;
+	if (!M.def || platform.now() - M.defAt > 5000) {
+		M.def = ask('default');
+		M.defAt = platform.now();
+	}
+	const def = M.def;
+	if (!def)
+		return null;
+	if (M.defMemory == null)
+		M.defMemory = def.memory;
+	const lost = def.boards.filter((b) => b.missing);
+	const socketOf = (b) => (b.slot === 'PCM' ? 'PCM' : labelOf(M.draft.model, b.slot));
+	const save = () => {
+		if (edited() && !write(ctx))
+			return;
+		act(ctx.render, `default-save ${M.defMemory ? 1 : 0}`, () => {
+			M.def = null;
+			ctx.status('Padrão salvo: toda instância nova do plugin começa assim.');
+			ctx.render();
+		});
+	};
+	const clear = () => act(ctx.render, 'default-clear', () => {
+		M.def = null;
+		M.defMemory = false;
+		ctx.status('As novas instâncias voltam a começar com o padrão de fábrica, sem placas.');
+		ctx.render();
+	});
+	return section('PADRÃO PARA NOVAS INSTÂNCIAS', def.saved ? 'o seu padrão' : 'padrão de fábrica',
+		h('div', { class: 'hint' }, def.saved ? 'Em uso: o padrão que você salvou.' : 'Em uso: o padrão de fábrica, sem placas.'),
+		def.saved ? h('table', {}, def.boards.length ? def.boards.map((b) => h('tr', {}, h('td', { class: 'hint k' }, socketOf(b)),
+			h('td', { style: b.missing ? { color: 'var(--warm)' } : null }, b.missing ? `${b.name} (arquivo não encontrado)` : b.name)))
+			: h('tr', {}, h('td', {}, 'Sem placas')),
+		h('tr', {}, h('td', { class: 'hint k' }, 'USER'), h('td', {}, def.memory ? 'Memória USER incluída' : 'Memória de fábrica'))) : null,
+		lost.length ? h('div', { class: 'hint', style: { color: 'var(--warm)' } },
+			`${lost.length === 1 ? 'Uma placa do padrão não foi encontrada' : `${lost.length} placas do padrão não foram encontradas`}: as novas instâncias começam sem ${lost.length === 1 ? 'ela' : 'elas'}. Devolva o arquivo à pasta das placas, ou salve o padrão de novo.`) : null,
+		h('div', { class: 'ctl' }, h('label', {}, 'Ao salvar, guardar também a memória USER'),
+			h('select', { title: 'Os patches, performances e ritmos USER e os ajustes SYSTEM deste aparelho, como estão agora',
+				onchange: (e) => { M.defMemory = e.value === 'yes'; } },
+			h('option', { value: 'no', selected: !M.defMemory }, 'Não: só as placas e as opções'),
+			h('option', { value: 'yes', selected: !!M.defMemory }, 'Sim: placas, opções e memória USER'))),
+		h('div', { class: 'grid' },
+			h('button', { class: 'on', title: 'Guarda as placas e as opções desta página como o ponto de partida de toda instância nova', onclick: save }, 'Salvar como padrão'),
+			h('button', { disabled: !def.saved, title: 'Apaga o seu padrão: as novas instâncias voltam a começar sem placas. Esta instância não muda.', onclick: clear }, 'Voltar ao padrão de fábrica')),
+		h('div', { class: 'hint' }, def.origin === 'project' ? 'Esta instância veio de um projeto salvo, que tem as suas próprias placas.'
+			: def.origin === 'default' ? 'Esta instância começou do seu padrão.' : 'Esta instância começou do padrão de fábrica.'));
 }
 
 function memory(ctx) {
@@ -1638,7 +1690,7 @@ export const machinePage = {
 				'The unit is in a GM mode, where it answers no requests: what is shown was read before. A sound tab other than GM takes it out.') : null,
 				systemPage(ctx)];
 		return [problem(ctx), banner(ctx), note(),
-			h('div', { class: 'machine' }, overview(ctx), memory(ctx), boards(ctx), samplerPage(ctx), storage(ctx), floppy(ctx), analogStage(ctx), firmware(ctx), cpuCore(ctx), profileRoms(ctx)),
+			h('div', { class: 'machine' }, overview(ctx), memory(ctx), boards(ctx), newInstances(ctx), samplerPage(ctx), storage(ctx), floppy(ctx), analogStage(ctx), firmware(ctx), cpuCore(ctx), profileRoms(ctx)),
 			(MACHINES[M.draft.model] || {}).toCome ? h('div', { class: 'hint' }, MACHINES[M.draft.model].toCome) : null];
 	},
 	reads(ctx) { return hasSystem(ctx) && (!M.info || (!ctx.noMachine && sub(ctx) === 'System')) ? systemReads(ctx) : []; },

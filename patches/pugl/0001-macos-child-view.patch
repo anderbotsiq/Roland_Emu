@@ -109,7 +109,7 @@ index c2551cf..b7c8227 100644
    return PUGL_SUCCESS;
  }
 diff --git a/src/mac_gl.m b/src/mac_gl.m
-index 57dfc41..379aa71 100644
+index 57dfc41..8b1b49a 100644
 --- a/src/mac_gl.m
 +++ b/src/mac_gl.m
 @@ -7,10 +7,44 @@
@@ -176,7 +176,7 @@ index 57dfc41..379aa71 100644
  {
    const bool compat =
      puglview->hints[PUGL_CONTEXT_PROFILE] == PUGL_OPENGL_COMPATIBILITY_PROFILE;
-@@ -53,22 +81,54 @@ ensureHint(PuglView* const view, const PuglViewHint hint, const int value)
+@@ -53,22 +81,61 @@ ensureHint(PuglView* const view, const PuglViewHint hint, const int value)
                                          puglview->hints[PUGL_GREEN_BITS] +
                                          puglview->hints[PUGL_ALPHA_BITS]);
  
@@ -241,13 +241,20 @@ index 57dfc41..379aa71 100644
 +  PuglView* puglview;
 +}
 +
++// a click that brings the window forward is the page's as well
++- (BOOL)acceptsFirstMouse:(NSEvent*)event
++{
++  (void)event;
++  return YES;
++}
++
 +- (id)initWithFrame:(NSRect)frame
 +{
 +  NSOpenGLPixelFormat* pixelFormat = puglMacGlPixelFormat(puglview, true, true);
  
    if (pixelFormat) {
      self = [super initWithFrame:frame pixelFormat:pixelFormat];
-@@ -103,14 +163,400 @@ ensureHint(PuglView* const view, const PuglViewHint hint, const int value)
+@@ -103,14 +170,414 @@ ensureHint(PuglView* const view, const PuglViewHint hint, const int value)
  
  @end
  
@@ -325,6 +332,13 @@ index 57dfc41..379aa71 100644
 +  PuglView*            puglview;
 +  NSOpenGLPixelFormat* glFormat;
 +  NSOpenGLContext*     glContext;
++}
++
++// a click that brings the window forward is the page's as well
++- (BOOL)acceptsFirstMouse:(NSEvent*)event
++{
++  (void)event;
++  return YES;
 +}
 +
 +- (CALayer*)makeBackingLayer
@@ -405,6 +419,13 @@ index 57dfc41..379aa71 100644
 +  GLsizei              fbWidth, fbHeight;
 +  CFTimeInterval       lastDraw;
 +  bool                 later;
++}
++
++// a click that brings the window forward is the page's as well
++- (BOOL)acceptsFirstMouse:(NSEvent*)event
++{
++  (void)event;
++  return YES;
 +}
 +
 +- (BOOL)wantsUpdateLayer
@@ -652,7 +673,7 @@ index 57dfc41..379aa71 100644
    if (view->hints[PUGL_RESIZABLE]) {
      [drawView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
    } else {
-@@ -124,7 +570,7 @@ puglMacGlCreate(PuglView* view)
+@@ -124,7 +591,7 @@ puglMacGlCreate(PuglView* view)
  static void
  puglMacGlDestroy(PuglView* view)
  {
@@ -661,7 +682,7 @@ index 57dfc41..379aa71 100644
  
    [drawView removeFromSuperview];
    [drawView release];
-@@ -133,24 +579,55 @@ puglMacGlDestroy(PuglView* view)
+@@ -133,24 +600,55 @@ puglMacGlDestroy(PuglView* view)
  }
  
  static PuglStatus

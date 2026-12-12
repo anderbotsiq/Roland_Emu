@@ -409,6 +409,17 @@ if(TARGET quickdom_pugl)
 	endif()
 endif()
 
+# the clicks on the panel's dial and knob against a machine that only writes down what it is asked, without ROMs
+# (tools/test-panel/main.c); on macOS through the window's own mouse events
+if(SCEMU_BUILD_TOOLS AND TARGET editor_window AND TARGET scemu_host)
+	add_executable(scemu-test-panel EXCLUDE_FROM_ALL tools/test-panel/main.c)
+	target_link_libraries(scemu-test-panel PRIVATE scemu_host editor_window)
+	if(APPLE)
+		target_sources(scemu-test-panel PRIVATE tools/test-panel/mouse_mac.m)
+		target_link_libraries(scemu-test-panel PRIVATE editor_files "-framework Cocoa")
+	endif()
+endif()
+
 # scgui, the player: the machine live, its editor in the window
 if(SCEMU_BUILD_TOOLS AND TARGET editor_window AND TARGET portaudio)
 	add_executable(scgui src/scgui/scgui.c src/scgui/routes.c src/scgui/midi_io.c src/scgui/playlist.c src/scgui/audio.c
@@ -432,12 +443,23 @@ if(SCEMU_BUILD_TOOLS AND TARGET editor_window AND TARGET portaudio)
 	endif()
 endif()
 
+# what a new instance of the plugin starts from, and that a project's state stands in its place (tools/test-default)
+if(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host)
+	add_executable(scemu-test-default EXCLUDE_FROM_ALL tools/test-default/main.c)
+	target_include_directories(scemu-test-default PRIVATE thirdparty/clap/include)
+	target_link_libraries(scemu-test-default PRIVATE scemu_host editor_window)
+	if(APPLE)
+		target_link_libraries(scemu-test-default PRIVATE editor_files)
+	endif()
+endif()
+
 # scemu.clap, the plugin: one instrument per model, scgui's machine and editor
 if(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host AND APPLE)
 	# macOS: a plugin per model (clap.c's SCEMU_PLUGIN_MODEL), with this build's vendor and ids; CLAP, VST3 and AUv2
 	# through clap-wrapper's clap-first build, or a CLAP alone without it
 	option(SCEMU_MAC_WRAPPERS "Build the VST3 and the AU beside the CLAP, with clap-wrapper (downloads it and its SDKs)" ON)
-	set(SCEMU_MAC_MODELS xv3080 xv5080 fantom CACHE STRING "the models the macOS build makes a plugin of")
+	# the XV-3080 alone; -DSCEMU_MAC_MODELS="xv3080;xv5080;fantom" makes the other two again
+	set(SCEMU_MAC_MODELS xv3080 CACHE STRING "the models the macOS build makes a plugin of: xv3080, xv5080, fantom")
 	set(SCEMU_MAC_NAME_xv3080 "XV-3080")
 	set(SCEMU_MAC_NAME_xv5080 "XV-5080")
 	set(SCEMU_MAC_NAME_fantom "Fantom FA-76")
@@ -448,7 +470,7 @@ if(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host AND APPLE)
 	set(SCEMU_MAC_AU_MANUFACTURER ScEm)
 	set(SCEMU_MAC_VENDOR "SoundCarcass Mac")
 	set(SCEMU_MAC_BUNDLE_PREFIX "com.anderbotsiq.scemu." CACHE STRING "the macOS bundles' and plugins' ids, the model's name after it")
-	set(SCEMU_MAC_VERSION 0.3.0)
+	set(SCEMU_MAC_VERSION 0.4.0)
 	# what every model's plugin is built of
 	add_library(scemu_clap INTERFACE)
 	target_include_directories(scemu_clap INTERFACE thirdparty/clap/include)

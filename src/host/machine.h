@@ -143,6 +143,9 @@ typedef struct scmachine
 	struct scmachine_timed { uint64_t at; scemu_button_t button; bool down; } timed[SCMACHINE_TIMED];
 	int timed_count;
 	uint64_t pos;
+	/* the frame from which each key can next go down or come up: a key asked for keeps its place for a moment of the
+	 * machine's time, however close together the requests come (see key_held) */
+	uint64_t key_free[SCEMU_BUTTON_COUNT];
 	/* every lamp lit at some point since the editor last asked, looked at every few milliseconds of the machine's, so
 	 * that a flash shorter than the editor's poll (the Fantom's BEAT, 25 ms) is shown */
 	uint32_t lamps_seen;

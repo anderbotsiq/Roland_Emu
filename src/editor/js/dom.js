@@ -456,10 +456,11 @@ function pointer(el, item, own, width = () => 0, height = () => 0) {
 	});
 	el.addEventListener('pointermove', (ev) => { if (active && active.on.move) active.on.move(at(ev)); });
 	const up = (ev) => {
-		const a = active;
+		// how far it moved since the press, worked out while the press is still known
+		const a = active, e = a && a.on.up ? at(ev) : null;
 		active = null;
-		if (a && a.on.up)
-			a.on.up(at(ev));
+		if (e)
+			a.on.up(e);
 	};
 	el.addEventListener('pointerup', up);
 	el.addEventListener('pointercancel', up);

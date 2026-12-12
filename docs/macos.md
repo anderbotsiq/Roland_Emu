@@ -1,21 +1,23 @@
-# SoundCarcass no macOS — XV-3080, XV-5080 e Fantom FA-76
+# SoundCarcass no macOS — XV-3080
 
 Esta é a versão para Mac do [sound-carcass](https://github.com/superctr/sound-carcass) (scemu), de Ian Karlsson
-(superctr). O firmware original de cada aparelho roda numa CPU SH-2 emulada, junto com os chips de som XV — por isso
+(superctr). O firmware original do aparelho roda numa CPU SH-2 emulada, junto com os chips de som XV — por isso
 o som é o do aparelho, e por isso **você precisa das ROMs dele** (não vêm junto, veja abaixo).
 
-São três instrumentos, cada um em três formatos:
+O plugin vem em três formatos:
 
 | Instrumento | CLAP | VST3 | AU (tipo / subtipo / fabricante) |
 |---|---|---|---|
 | SoundCarcass XV-3080 | `SoundCarcass XV-3080.clap` | `SoundCarcass XV-3080.vst3` | `aumu` / `X308` / `ScEm` |
-| SoundCarcass XV-5080 | `SoundCarcass XV-5080.clap` | `SoundCarcass XV-5080.vst3` | `aumu` / `X508` / `ScEm` |
-| SoundCarcass Fantom FA-76 | `SoundCarcass Fantom FA-76.clap` | `SoundCarcass Fantom FA-76.vst3` | `aumu` / `FA76` / `ScEm` |
 
-No DAW o fabricante aparece como **SoundCarcass Mac**. Os ids são `com.anderbotsiq.scemu.xv3080`, `...xv5080` e
-`...fantom` (os bundles levam `.clap`, `.vst3` ou `.auv2` no fim do identificador).
+No DAW o fabricante aparece como **SoundCarcass Mac**. O id é `com.anderbotsiq.scemu.xv3080` (os
+bundles levam `.clap`, `.vst3` ou `.auv2` no fim do identificador).
 
-Também vêm o **scgui.app** (o player sozinho, sem DAW, com placa de som e MIDI do Mac) e o `scemu-cli` (renderiza
+Até a v0.3.0 o pacote trazia também os plugins XV-5080 e Fantom FA-76. Desde a v0.4.0 ele traz só o XV-3080, e o
+instalador tira os outros dois do Mac. Quem quiser os três pode compilá-los (veja [Compilar](#compilar-para-desenvolvedores)).
+
+Também vêm o **scgui.app** (o player sozinho, sem DAW, com placa de som e MIDI do Mac, que também toca os outros
+aparelhos do scemu: SC-55, SC-88 etc.) e o `scemu-cli` (renderiza
 MIDI em WAV pela linha de comando).
 
 Requisitos: macOS 11 (Big Sur) ou mais novo, Mac com Apple Silicon (M1, M2, ...) ou Intel.
@@ -32,8 +34,7 @@ Num Mac de verdade (MacBook Air M3, Ableton Live 12.4.16), com as ROMs do **XV-3
 - **Duas instâncias ao mesmo tempo:** OK.
 - **Janela do plugin:** fechar e reabrir funciona.
 
-**XV-5080 e Fantom FA-76:** compilam e passam na validação automática (clap-validator, auval, pluginval), mas
-**ainda não foram testados com ROMs reais**.
+- **Expansões (v0.3.0):** as JUNO-DS EXP-01 a EXP-10 originais e as SR-JV80 tocam, no AU e no VST3.
 
 ## Baixar
 
@@ -56,7 +57,8 @@ No Finder, dê dois cliques no zip: aparece a pasta **Roland_Emu**.
    ```
 
 O script copia os plugins para a sua pasta de usuário (sem pedir senha), tira a "quarentena" que o macOS põe em
-arquivos baixados, refaz a assinatura local e avisa o sistema que há AUs novos:
+arquivos baixados, refaz a assinatura local e avisa o sistema que há AUs novos. Se encontrar os plugins XV-5080 e
+Fantom de uma versão antiga, ele os remove e diz quais removeu:
 
 | Formato | Vai para |
 |---|---|
@@ -76,11 +78,9 @@ As ROMs **não** vêm no pacote nem no repositório. Elas são reconhecidas **pe
 arquivo: pode ser zip do MAME ou arquivos soltos. Coloque-as em **`~/.mame/roms`** (o instalador cria a pasta;
 `open ~/.mame/roms` no Terminal abre no Finder), ou escolha outra pasta no plugin em **MACHINE › ROM SETS**.
 
-| Aparelho | Programa | CPU ROM | Ondas (as três máquinas usam as mesmas) |
+| Aparelho | Programa | CPU ROM | Ondas |
 |---|---|---|---|
 | XV-3080 | program flash 1.11 (`4d5b2473`) | IC3 (`b9f76b27`) | IC26 `528aad5b` + IC29 `17163f60` |
-| XV-5080 | program flash 1.30 (`598f5c14`) ou 1.28 (`91da248e`) | IC3 (`f749a5bd`) | idem |
-| Fantom | program flash 1.20 (`318821c0`) ou 1.18 (`f9fae390`) | — | idem |
 
 As ondas também podem ser **um arquivo único de 32 MiB já "descrambled"** (`34e32c1a`) — é o que os plugins XV do
 Roland Cloud trazem, e o `xv3080rom_ver001.bin` do MAME. Detalhes em [roms.md](roms.md).
@@ -89,7 +89,8 @@ Sem ROMs o plugin abre, mostra o que está faltando na página MACHINE e fica mu
 
 ## Expansões
 
-Os três aparelhos aceitam imagens de placas **SR-JV80** (2 a 8 MB) e **SRX** (32 MB), escolhidas na página MACHINE.
+O XV-3080 aceita quatro placas **SR-JV80** (2 a 8 MB, slots A a D) e duas **SRX** (32 MB, slots E e F), escolhidas em
+**MACHINE › Hardware › WAVE EXPANSION** (depois de escolher, clique em **APPLY**).
 Elas também não vêm no pacote. Cada placa precisa do slot do seu tipo.
 
 **Expansões do JUNO-DS (EXP-01 a EXP-10):** são placas SRX e entram nos slots SRX, com os arquivos como a Roland os
@@ -109,7 +110,37 @@ número **só na cópia em memória**: o arquivo não muda.
   som (cerca de 20 ficam mudos no EXP-02).
 - Um projeto salvo numa versão anterior com um desses três instalado dá boot de novo ao abrir, com a memória do
   aparelho (patches de usuário) mantida.
-- Medido no XV-3080 emulado. No XV-5080 e no Fantom o ajuste é o mesmo, mas só foi testado com imagens sintéticas.
+
+## Padrão para novas instâncias
+
+As placas escolhidas ficam guardadas **no projeto** do DAW. Para que toda instância nova já comece com elas, use a seção
+**PADRÃO PARA NOVAS INSTÂNCIAS** em **MACHINE › Hardware**:
+
+- **Salvar como padrão:** guarda as placas e as opções desta página. Toda instância nova do plugin começa assim, mesmo
+  num projeto novo e sem salvar nada.
+- **Guardar também a memória USER:** se escolher "Sim", o padrão leva junto os patches, performances e ritmos USER e os
+  ajustes SYSTEM, como estão naquele momento.
+- **Voltar ao padrão de fábrica:** apaga o seu padrão. As novas instâncias voltam a começar sem placas. A instância
+  aberta não muda.
+
+A página mostra qual padrão está em uso e as placas dele. **Um projeto salvo sempre usa as suas próprias placas:** o
+padrão nunca muda um projeto.
+
+As placas são reconhecidas pelo conteúdo. Se o arquivo mudar de nome, ou de lugar dentro da pasta das placas, ele é
+achado de novo. Se não for achado, a página avisa qual falta e a instância começa sem ela.
+
+O padrão fica em `~/.config/scemu/plugin-default-xv3080.conf` (e a memória USER em `plugin-default-xv3080.nvram`). São
+arquivos seus: o instalador não mexe neles.
+
+## VALUE e VOLUME
+
+| Gesto | VALUE | VOLUME |
+|---|---|---|
+| Clique (mouse, trackpad ou toque leve) | Sound List | Phrase Preview: toca por 2 segundos; outro clique para antes |
+| Segurar parado | Sound List, ao soltar | Phrase Preview enquanto segurar |
+| Arrastar para cima ou para baixo, ou rolar | gira | gira |
+
+Um tremor de até 5 pixels ainda conta como clique. O atalho Shift+vírgula continua abrindo a Sound List.
 
 ## Usar no DAW
 
@@ -129,8 +160,6 @@ estéreo auxiliares, no AU, no VST3 e no CLAP:
 | Instrumento | Barramentos |
 |---|---|
 | XV-3080 | OUTPUT A (MIX), B, C |
-| XV-5080 | OUTPUT A (MIX), B, C, D |
-| Fantom FA-76 | OUTPUT A, B |
 
 Em DAWs que só usam a saída principal, tudo o que o aparelho manda para a mix sai por ela.
 
@@ -147,7 +176,7 @@ Se o DAW **não** permitir:
 
 - o plugin percebe sozinho e passa a CPU SH-2 para o **interpretador** (bem mais lento), e registra um aviso no log
   do DAW;
-- **mas o DSP de efeitos/mixagem do XV só existe em versão JIT**: sem JIT o XV-3080/XV-5080/Fantom ficam **mudos**.
+- **mas o DSP de efeitos/mixagem do XV só existe em versão JIT**: sem JIT o XV-3080 fica **mudo**.
   A página MACHINE › CPU mostra *"This host does not let the plugin make code (JIT)"* nesse caso. A solução é usar
   outro DAW (ou o scgui.app).
 
@@ -159,7 +188,7 @@ abrindo o DAW com a variável de ambiente `SCEMU_SH2_INTERPRETER=1`.
 - **"Não pode ser aberto porque o desenvolvedor não pode ser verificado" / "está danificado":** rode o
   `install-macos.sh` de novo (ele tira a quarentena). Para o scgui.app: clique com o botão direito › Abrir.
 - **O DAW não lista os AUs:** rode `killall -9 AudioComponentRegistrar` no Terminal e reabra o DAW. No Terminal,
-  `auval -a | grep ScEm` deve listar os três.
+  `auval -a | grep ScEm` deve listar o XV-3080.
 - **Mac Intel:** o pacote é Universal (Apple Silicon + Intel). O JIT funciona nos dois; ainda assim o teste real em
   Intel é menos frequente que em Apple Silicon.
 - **Arrastar arquivos para a janela:** funciona, mas o realce de "aceito/recusado" durante o arraste pode não
@@ -236,7 +265,9 @@ cmake --build build
 Os bundles saem em `build/plugins/`. A Release do CI compila com `-O2 -g`, separa os símbolos com `dsymutil`
 (o zip `Roland_Emu-dSYM`) e tira-os dos binários com `strip -S -x`. Nos plugins, os arquivos do editor (painéis,
 mapas e scripts) ficam uma vez só em `Contents/Resources/editor.pak`, e não dentro do binário de cada arquitetura. O clap-wrapper (v0.18.0), o VST3 SDK e o AudioUnitSDK são baixados na
-configuração; `-DSCEMU_MAC_WRAPPERS=OFF` gera só os CLAPs, sem baixar nada. `SCEMU_MAC_MODELS` escolhe os modelos.
+configuração; `-DSCEMU_MAC_WRAPPERS=OFF` gera só os CLAPs, sem baixar nada. Só o XV-3080 é
+compilado como plugin. Para fazer também os outros dois, configure com `"-DSCEMU_MAC_MODELS=xv3080;xv5080;fantom"` (o CI
+confere que o pacote traz só o XV-3080: ajuste lá também).
 
 ## Créditos e licenças
 

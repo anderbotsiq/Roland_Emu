@@ -80,6 +80,13 @@ bool scgui_keys_path(char *out, size_t size)
 	return config_dir(dir, sizeof(dir)) && (size_t)snprintf(out, size, "%s/keys.conf", dir) < size;
 }
 
+bool scgui_plugin_default_path(const char *model, bool memory, char *out, size_t size)
+{
+	char dir[900];
+	return config_dir(dir, sizeof(dir))
+	       && (size_t)snprintf(out, size, "%s/plugin-default-%s.%s", dir, model, memory ? "nvram" : "conf") < size;
+}
+
 bool scgui_keys_save(const char *text)
 {
 	char path[1024];

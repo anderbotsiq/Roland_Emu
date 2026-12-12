@@ -72,6 +72,19 @@ jobs:
           cmake --build build --target scemu-test-boards
           ./build/scemu-test-boards "$RUNNER_TEMP/board.bin"
 
+      - name: "Teste do clique no VALUE e no VOLUME (eventos de mouse do macOS, sem ROMs)"
+        timeout-minutes: 5
+        run: |
+          cmake --build build --target scemu-test-panel
+          ./build/scemu-test-panel
+
+      - name: "Teste do padrão para novas instâncias (placa sintética, sem ROMs)"
+        timeout-minutes: 5
+        run: |
+          cmake --build build --target scemu-test-default
+          mkdir -p "$RUNNER_TEMP/default"
+          ./build/scemu-test-default "$RUNNER_TEMP/default"
+
       - name: Empacotar
         run: |
           set -x
@@ -86,6 +99,10 @@ jobs:
           cp docs/macos.md "$D/LEIA-ME.md" || true
           cp LICENSE "$D/LICENSE.txt"
           set +x
+          # só o XV-3080, um de cada formato
+          n=$(find "$D/CLAP" "$D/VST3" "$D/Components" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
+          [ "$n" = 3 ] && [ -d "$D/CLAP/SoundCarcass XV-3080.clap" ] && [ -d "$D/VST3/SoundCarcass XV-3080.vst3" ] \
+            && [ -d "$D/Components/SoundCarcass XV-3080.component" ] || { echo "::error::o pacote não traz só o XV-3080"; find "$D" -maxdepth 2; exit 1; }
           # os arquivos do editor (editor.pak) em cada plugin, ao lado do binário
           for b in "$D"/CLAP/*.clap "$D"/VST3/*.vst3 "$D"/Components/*.component; do
             [ -s "$b/Contents/Resources/editor.pak" ] || { echo "::error::sem editor.pak em $b"; exit 1; }
@@ -121,6 +138,21 @@ jobs:
           done
           find dist -maxdepth 3 | sort
 
+      - name: "Teste do instalador (numa pasta de usuário de mentira)"
+        run: |
+          H="$RUNNER_TEMP/casa"; P="$H/Library/Audio/Plug-Ins"
+          for n in "XV-5080" "Fantom FA-76"; do
+            mkdir -p "$P/CLAP/SoundCarcass $n.clap" "$P/VST3/SoundCarcass $n.vst3" "$P/Components/SoundCarcass $n.component"
+          done
+          mkdir -p "$P/VST3/Outro Plugin.vst3"
+          HOME="$H" bash dist/Roland_Emu/install-macos.sh | tee "$RUNNER_TEMP/instala.txt"
+          [ "$(grep -c "  removido  " "$RUNNER_TEMP/instala.txt")" = 6 ]
+          [ "$(find "$P" -mindepth 2 -maxdepth 2 | wc -l | tr -d ' ')" = 4 ]
+          [ -d "$P/VST3/Outro Plugin.vst3" ] && [ -d "$P/Components/SoundCarcass XV-3080.component" ]
+          HOME="$H" bash dist/Roland_Emu/install-macos.sh | grep "Nenhum plugin antigo"
+          HOME="$H" bash dist/Roland_Emu/install-macos.sh --remove
+          [ "$(find "$P" -mindepth 2 -maxdepth 2 | wc -l | tr -d ' ')" = 1 ]
+
       - name: "clap-validator (sem ROMs, o plugin carrega mudo)"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -146,7 +178,7 @@ jobs:
           sleep 3
           auval -a | grep -i ScEm || true
           fail=0
-          for sub in X308 X508 FA76; do
+          for sub in X308; do
             echo "::group::auval aumu $sub ScEm"
             auval -strict -v aumu $sub ScEm || fail=1
             echo "::endgroup::"
@@ -160,7 +192,7 @@ jobs:
           V=$(find "$RUNNER_TEMP/clap-validator" -type f -name clap-validator | head -1)
           fail=0
           for b in dist/Roland_Emu/CLAP/*.clap; do arch -x86_64 "$V" validate --in-process "$b" || fail=1; done
-          for sub in X308 X508 FA76; do arch -x86_64 auval -v aumu $sub ScEm > "$RUNNER_TEMP/auval-x86-$sub.txt" 2>&1 && echo "auval x86_64 $sub ok" || { fail=1; tail -30 "$RUNNER_TEMP/auval-x86-$sub.txt"; }; done
+          for sub in X308; do arch -x86_64 auval -v aumu $sub ScEm > "$RUNNER_TEMP/auval-x86-$sub.txt" 2>&1 && echo "auval x86_64 $sub ok" || { fail=1; tail -30 "$RUNNER_TEMP/auval-x86-$sub.txt"; }; done
           exit $fail
 
       - name: pluginval (VST3)
@@ -284,7 +316,7 @@ jobs:
           pre=""
           case "${GITHUB_REF_NAME}" in v0.*|*-*) pre="--prerelease" ;; esac
           gh release create "${GITHUB_REF_NAME}" dist/*.zip --title "Roland_Emu ${GITHUB_REF_NAME}" $pre \
-            --notes "Plugins XV-3080, XV-5080 e Fantom FA-76 (CLAP, VST3, AU) para macOS: baixe Roland_Emu-*.zip e veja LEIA-ME.md dentro dele. Roland_Emu-dSYM-*.zip traz só os símbolos de depuração (para analisar travamentos) e não é preciso para usar. Sem ROMs." \
+            --notes "Plugin XV-3080 (CLAP, VST3, AU) para macOS: baixe Roland_Emu-*.zip e veja LEIA-ME.md dentro dele. Roland_Emu-dSYM-*.zip traz só os símbolos de depuração (para analisar travamentos) e não é preciso para usar. Sem ROMs." \
             || gh release upload "${GITHUB_REF_NAME}" dist/*.zip --clobber
 
       - name: ccache

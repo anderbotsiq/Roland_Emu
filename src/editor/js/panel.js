@@ -179,20 +179,31 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 		dialAt += steps;
 		changed.dial.emit();
 	}
-	// the VALUE dial (or another, `by` turning it): dragged up (or the wheel) clockwise, a detent every 6 pixels; pressed
-	// and let go in place, its push
+	// a press on a dial or a knob: a click while the pointer stays within CLICK_PX of where it went down, a hand's or a
+	// trackpad's tremble, and a turn from there on
+	const CLICK_PX = 6;
+	const strayed = (e) => Math.hypot(e.dx, e.dy) >= CLICK_PX;
+	// the VALUE dial (or another, `by` turning it): dragged up (or the wheel) clockwise, a detent every 6 pixels; clicked,
+	// its push
 	function dialOn(push, by = turn) {
-		let sent = 0;
+		let sent = 0, turned = false;
 		return {
-			down: () => { sent = 0; },
+			down: (e) => {
+				if (e.button)
+					return false;
+				sent = 0;
+				turned = false;
+				return true;
+			},
 			move: (e) => {
+				turned = turned || strayed(e);
 				const steps = Math.trunc(-e.dy / 6);
 				if (steps !== sent) {
 					by(steps - sent);
 					sent = steps;
 				}
 			},
-			up: (e) => { if (Math.abs(e.dx) + Math.abs(e.dy) < 3 && push) controls.tap(push); },
+			up: (e) => { if (push && !turned && !strayed(e)) controls.tap(push); },
 			wheel: (e) => (wheelStep(e) ? by(wheelStep(e)) : false),
 		};
 	}
@@ -238,23 +249,61 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 				...a.variants.map((v) => item(a.on && v === a.variant, v[0].toUpperCase() + v.slice(1), () => { P.analogVariant(v); P.analog(true); })),
 			] : [item(a.on, 'Analog simulation', () => P.analog(!a.on))]), { cls: 'ctxmenu', at });
 	}
-	// the VOLUME knob: dragged up and down; held, its push (PHRASE PREVIEW, which plays while it is held); a right
-	// click opens its menu
+	// the VOLUME knob: dragged up and down, or its push (PHRASE PREVIEW, which the unit plays while it is held): held in
+	// place, for as long as it is; clicked, for PREVIEW_MS, or until the next click; a right click opens its menu
+	const HELD_MS = 250, PREVIEW_MS = 2000;
+	let playing = null;                // a click's preview: what ends it
 	function knobOn(push) {
-		let from = 0;
+		let from = 0, turned = false, holding = false, wait = null;
+		const stopWait = () => {
+			if (wait)
+				platform.cancel(wait);
+			wait = null;
+		};
+		const endPreview = () => {
+			if (!playing)
+				return false;
+			platform.cancel(playing);
+			playing = null;
+			controls.give(push, 'preview');
+			return true;
+		};
 		return {
 			down: (e) => {
 				if (e && e.button === 2) {
 					knobMenu({ x: e.clientX, y: e.clientY });
 					return false;
 				}
+				if (e && e.button)
+					return false;
 				from = volume;
-				if (push)
-					controls.take(push, 'knob');
+				turned = holding = false;
+				stopWait();
+				if (push && !playing)
+					wait = platform.timer(() => {
+						wait = null;
+						holding = true;
+						controls.take(push, 'knob');
+					}, HELD_MS);
 				return true;
 			},
-			move: (e) => setVolume(from - e.dy / 1.5),
-			up: () => { if (push) controls.give(push, 'knob'); },
+			move: (e) => {
+				turned = turned || strayed(e);
+				if (!turned)
+					return;
+				stopWait();
+				setVolume(from - e.dy / 1.5);
+			},
+			up: (e) => {
+				stopWait();
+				if (holding)
+					controls.give(push, 'knob');
+				else if (push && !turned && !strayed(e) && !endPreview()) {
+					controls.take(push, 'preview');
+					playing = platform.timer(endPreview, PREVIEW_MS);
+				}
+				holding = false;
+			},
 			wheel: (e) => (wheelStep(e) ? setVolume(volume + 4 * wheelStep(e)) : false),
 		};
 	}
@@ -647,7 +696,7 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 	};
 	function knobPicture() {
 		const S = 42;
-		return picture({ w: S, h: S, cls: 'pknob', title: 'Volume', watch: watchSignal(changed.volume), on: knobOn(null),
+		return picture({ w: S, h: S, cls: 'pknob', title: 'Volume', watch: watchSignal(changed.volume), on: knobOn(P && map && map.knob ? map.knob.push : null),
 			draw: (g) => {
 				const c = S / 2, a = knobAngle();
 				for (let i = 0; i <= 10; i++) {
@@ -661,7 +710,7 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 			} });
 	}
 	function dialPicture(S = 50) {
-		return picture({ w: S, h: S, cls: 'pdial', title: 'Value', on: dialOn(null),
+		return picture({ w: S, h: S, cls: 'pdial', title: 'Value', on: dialOn(P && map && map.dial ? map.dial.push : null),
 			draw: (g) => {
 				const c = S / 2;
 				g.circle(c + 1, c + 2, c - 1.5, { fill: '#00000066' });

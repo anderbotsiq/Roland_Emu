@@ -803,6 +803,7 @@ bool scmachine_load(scmachine_t *mc, bool reset, char *err, size_t err_size)
 	atomic_store(&mc->power, SCMACHINE_ON);
 	mc->timed_count = 0;
 	mc->pos = 0;
+	memset(mc->key_free, 0, sizeof(mc->key_free));
 	return true;
 }
 
@@ -1082,6 +1083,21 @@ static void timed_key(scmachine_t *mc, unsigned ms, scemu_button_t button, bool 
 	for (; n > 0 && mc->timed[n - 1].at > at; n--)
 		mc->timed[n] = mc->timed[n - 1];
 	mc->timed[n] = (struct scmachine_timed){ at, button, down };
+}
+
+/* a panel key down or up now, or as soon as its last change has lasted KEY_HOLD ms of the machine's own time; the lock
+ * held.  The editor spaces a click's down and up on its own clock, which in a plugin moves on only between the host's
+ * blocks: both can come between two of them, and the firmware's scan of the keys would see neither. */
+#define KEY_HOLD 60
+static void key_held(scmachine_t *mc, scemu_button_t button, bool down)
+{
+	const uint64_t free_at = mc->key_free[button];
+	const uint64_t at = free_at > mc->pos ? free_at : mc->pos;
+	if (at == mc->pos || mc->timed_count == SCMACHINE_TIMED)
+		scemu_button(mc->m, button, down);
+	else
+		timed_key(mc, (unsigned)((at - mc->pos) * 1000 / mc->rate) + 1, button, down);
+	mc->key_free[button] = at + (uint64_t)(KEY_HOLD + 1) * mc->rate / 1000;
 }
 
 /* a timeline's lines into the queue: "MS NAME 0|1", the key pressed or let go MS on from now; the lock held */
@@ -1638,7 +1654,7 @@ static char *panel_request(scmachine_t *mc, const char *request, const char *wor
 	if (button < 0)
 		return sctext_answer("no such key");
 	pthread_mutex_lock(&mc->lock);
-	scemu_button(mc->m, (scemu_button_t)button, atoi(arg2) != 0);
+	key_held(mc, (scemu_button_t)button, atoi(arg2) != 0);
 	pthread_mutex_unlock(&mc->lock);
 	return sctext_answer(NULL);
 }
