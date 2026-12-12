@@ -103,6 +103,17 @@ jobs:
           n=$(find "$D/CLAP" "$D/VST3" "$D/Components" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
           [ "$n" = 3 ] && [ -d "$D/CLAP/SoundCarcass XV-3080.clap" ] && [ -d "$D/VST3/SoundCarcass XV-3080.vst3" ] \
             && [ -d "$D/Components/SoundCarcass XV-3080.component" ] || { echo "::error::o pacote não traz só o XV-3080"; find "$D" -maxdepth 2; exit 1; }
+          # a versão: uma só no código, nos plugins, no scgui.app e no LEIA-ME.md; numa tag, a da tag
+          V=$(sed -n 's/^[[:space:]]*set(SCEMU_MAC_VERSION \(.*\))$/\1/p' CMakeLists.txt); echo "versão: $V"
+          [ -n "$V" ]
+          for p in "$D"/CLAP/*.clap "$D"/VST3/*.vst3 "$D"/Components/*.component "$D"/Apps/scgui.app; do
+            v=$(plutil -extract CFBundleShortVersionString raw "$p/Contents/Info.plist")
+            [ "$v" = "$V" ] || { echo "::error::$p diz a versão $v, não $V"; exit 1; }
+          done
+          grep -qx "Versão $V" "$D/LEIA-ME.md" || { echo "::error::o LEIA-ME.md não diz a versão $V"; exit 1; }
+          grep -q "^$V (" build/about_version.txt || { echo "::error::a página About diz: $(cat build/about_version.txt)"; exit 1; }
+          cat build/about_version.txt; echo
+          case "$GITHUB_REF" in refs/tags/v*) [ "${GITHUB_REF_NAME%%-*}" = "v$V" ] || { echo "::error::a tag é $GITHUB_REF_NAME e a versão é $V"; exit 1; } ;; esac
           # os arquivos do editor (editor.pak) em cada plugin, ao lado do binário
           for b in "$D"/CLAP/*.clap "$D"/VST3/*.vst3 "$D"/Components/*.component; do
             [ -s "$b/Contents/Resources/editor.pak" ] || { echo "::error::sem editor.pak em $b"; exit 1; }

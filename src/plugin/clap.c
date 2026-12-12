@@ -38,7 +38,12 @@
 #endif
 
 #define URL "https://github.com/superctr/sound-carcass"
+/* the macOS build's is its release's */
+#if defined(__APPLE__) && defined(SCEMU_VERSION_TEXT)
+#define PLUGIN_VERSION SCEMU_VERSION_TEXT
+#else
 #define PLUGIN_VERSION "0.1.0"
+#endif
 /* the macOS build's own vendor and ids, and only the models it is made for (SCEMU_PLUGIN_MODELS, a comma-separated
  * list of scemu_models' names, or SCEMU_PLUGIN_MODEL for a bundle of one) */
 #ifdef __APPLE__

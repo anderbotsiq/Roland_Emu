@@ -69,9 +69,9 @@ The player and the plugin draw with OpenGL, in an X11 window on Linux; the playe
 
 ## macOS
 
-This fork builds the XV-3080, XV-5080 and Fantom FA-76 as macOS plugins — CLAP, VST3 and Audio Unit, Universal
+This fork builds the XV-3080 as a macOS plugin — CLAP, VST3 and Audio Unit, Universal
 (Apple Silicon and Intel), through [clap-wrapper](https://github.com/free-audio/clap-wrapper) — plus `scgui.app`.
-GitHub Actions builds and validates them (`.github/workflows/macos.yml`: clap-validator, auval, pluginval) and
+GitHub Actions builds and validates it (`.github/workflows/macos.yml`: clap-validator, auval, pluginval) and
 publishes a zip with an installer. Download, installation, ROMs, JIT and known issues, in Portuguese:
 [docs/macos.md](docs/macos.md). The macOS changes sit behind `APPLE` / `__APPLE__`; the submodule changes are patches
 in `patches/`, applied by `scripts/bootstrap-macos.sh`.

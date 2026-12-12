@@ -1,5 +1,7 @@
 # SoundCarcass no macOS — XV-3080
 
+Versão 1.0.0
+
 Esta é a versão para Mac do [sound-carcass](https://github.com/superctr/sound-carcass) (scemu), de Ian Karlsson
 (superctr). O firmware original do aparelho roda numa CPU SH-2 emulada, junto com os chips de som XV — por isso
 o som é o do aparelho, e por isso **você precisa das ROMs dele** (não vêm junto, veja abaixo).
@@ -24,17 +26,20 @@ Requisitos: macOS 11 (Big Sur) ou mais novo, Mac com Apple Silicon (M1, M2, ...)
 
 ## Testado
 
-Num Mac de verdade (MacBook Air M3, Ableton Live 12.4.16), com as ROMs do **XV-3080**:
+A versão 1.0.0 foi aprovada num Mac de verdade (MacBook Air M3, Ableton Live 12.4.16), com as ROMs do **XV-3080**:
 
-- **scgui.app:** o XV-3080 dá boot; painel e som OK.
-- **Plugin XV-3080 AU:** painel completo e som OK.
-- **Plugin XV-3080 VST3:** painel e som OK (no Live, depois de ligar "Use VST3 Plug-In System Folders", veja abaixo).
+- **Instalador:** instala o XV-3080 e remove os plugins XV-5080 e Fantom das versões antigas.
+- **Live:** depois do Rescan aparece só o SoundCarcass XV-3080.
+- **AU e VST3:** painel, editor e som OK. (No Live, o VST3 pede "Use VST3 Plug-In System Folders" ligado, veja abaixo.)
 - **Projeto:** salvar, fechar o Live e reabrir volta com o patch escolhido.
 - **Exportar áudio (render):** OK.
 - **Duas instâncias ao mesmo tempo:** OK.
 - **Janela do plugin:** fechar e reabrir funciona.
-
-- **Expansões (v0.3.0):** as JUNO-DS EXP-01 a EXP-10 originais e as SR-JV80 tocam, no AU e no VST3.
+- **Expansões:** as JUNO-DS EXP-01 a EXP-10 originais e as SR-JV80 tocam.
+- **Salvar como padrão:** um projeto novo já abre com as placas do padrão, sem ter salvo o anterior.
+- **VALUE e VOLUME:** o clique no VALUE abre a lista de sons e arrastar só gira; o clique no VOLUME toca o Phrase
+  Preview.
+- **scgui.app:** o XV-3080 dá boot; painel e som OK.
 
 ## Baixar
 
@@ -136,11 +141,11 @@ arquivos seus: o instalador não mexe neles.
 
 | Gesto | VALUE | VOLUME |
 |---|---|---|
-| Clique (mouse, trackpad ou toque leve) | Sound List | Phrase Preview: toca por 2 segundos; outro clique para antes |
-| Segurar parado | Sound List, ao soltar | Phrase Preview enquanto segurar |
+| Clique (mouse, trackpad ou toque leve) | Lista de sons (a tela FAVORITE Select / LIST, como no aparelho) | Phrase Preview: toca por 2 segundos; outro clique para antes |
+| Segurar parado | Lista de sons, ao soltar | Phrase Preview enquanto segurar |
 | Arrastar para cima ou para baixo, ou rolar | gira | gira |
 
-Um tremor de até 5 pixels ainda conta como clique. O atalho Shift+vírgula continua abrindo a Sound List.
+Um tremor de até 5 pixels ainda conta como clique. O atalho Shift+vírgula continua abrindo a mesma lista.
 
 ## Usar no DAW
 

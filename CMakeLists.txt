@@ -5,6 +5,10 @@ if(APPLE)
 endif()
 project(scemu C CXX)
 if(APPLE)
+	# the macOS build's version: the plugins', scgui.app's, the ABOUT page's; a release's tag is v and this
+	set(SCEMU_MAC_VERSION 1.0.0)
+endif()
+if(APPLE)
 	enable_language(OBJC OBJCXX)
 	# Darwin's own calls (flock, ...) beside the _POSIX_C_SOURCE the sources ask for; Apple's GL without its warnings
 	add_compile_definitions(_DARWIN_C_SOURCE GL_SILENCE_DEPRECATION)
@@ -435,8 +439,8 @@ if(SCEMU_BUILD_TOOLS AND TARGET editor_window AND TARGET portaudio)
 			MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/scgui.Info.plist.in
 			MACOSX_BUNDLE_BUNDLE_NAME scgui
 			MACOSX_BUNDLE_GUI_IDENTIFIER com.anderbotsiq.scemu.scgui
-			MACOSX_BUNDLE_SHORT_VERSION_STRING 0.1.0
-			MACOSX_BUNDLE_BUNDLE_VERSION 0.1.0)
+			MACOSX_BUNDLE_SHORT_VERSION_STRING ${SCEMU_MAC_VERSION}
+			MACOSX_BUNDLE_BUNDLE_VERSION ${SCEMU_MAC_VERSION})
 	endif()
 	if(NOT MSVC)
 		target_compile_options(scgui PRIVATE -Wall -Wextra -Wno-unused-parameter)
@@ -470,7 +474,6 @@ if(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host AND APPLE)
 	set(SCEMU_MAC_AU_MANUFACTURER ScEm)
 	set(SCEMU_MAC_VENDOR "SoundCarcass Mac")
 	set(SCEMU_MAC_BUNDLE_PREFIX "com.anderbotsiq.scemu." CACHE STRING "the macOS bundles' and plugins' ids, the model's name after it")
-	set(SCEMU_MAC_VERSION 0.4.0)
 	# what every model's plugin is built of
 	add_library(scemu_clap INTERFACE)
 	target_include_directories(scemu_clap INTERFACE thirdparty/clap/include)
@@ -579,7 +582,7 @@ if(TARGET editor_host)
 	set(B ${CMAKE_CURRENT_BINARY_DIR})
 	set(T ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty)
 	add_custom_target(about_version
-		COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR} -DOUTPUT=${B}/about_version.txt
+		COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR} -DOUTPUT=${B}/about_version.txt -DRELEASE=${SCEMU_MAC_VERSION}
 		        -P ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/version.cmake
 		BYPRODUCTS ${B}/about_version.txt)
 	set(ABOUT_FILES about/version.txt=${B}/about_version.txt about/scemu.txt=${CMAKE_CURRENT_SOURCE_DIR}/LICENSE
