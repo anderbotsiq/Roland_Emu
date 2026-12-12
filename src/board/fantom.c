@@ -122,11 +122,18 @@ const char *fantom_set_board(fantom_t *b, scemu_slot_kind_t kind, int slot, cons
 		s->image = malloc(size);
 		if (!s->image)
 			return "out of memory";
-		wave_descramble(s->image, image, size, srx ? WAVE_WIRING_SRX : WAVE_WIRING_SRJV80);
+		bool renumbered = false;
+		if (srx)
+			renumbered = wave_descramble_srx(s->image, image, size);
+		else
+			wave_descramble(s->image, image, size, WAVE_WIRING_SRJV80);
 		s->size = (uint32_t)size;
 		wave_map_board(&b->wave, s->first, srx ? SRX_CELLS : SRJV80_CELLS, s->image, size, srx);
 		b->board_present[index] = true;
 		b->board_id[index] = wave_hash_add(WAVE_ID_SEED, image, size);
+		/* a renumbered board is another to a saved state, which keeps the numbers the firmware found at power-up */
+		if (renumbered)
+			b->board_id[index] = wave_hash_add(b->board_id[index], &renumbered, sizeof(renumbered));
 	}
 	update_rom_id(b);
 	return NULL;

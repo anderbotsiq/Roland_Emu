@@ -87,6 +87,30 @@ Roland Cloud trazem, e o `xv3080rom_ver001.bin` do MAME. Detalhes em [roms.md](r
 
 Sem ROMs o plugin abre, mostra o que está faltando na página MACHINE e fica mudo — é o esperado.
 
+## Expansões
+
+Os três aparelhos aceitam imagens de placas **SR-JV80** (2 a 8 MB) e **SRX** (32 MB), escolhidas na página MACHINE.
+Elas também não vêm no pacote. Cada placa precisa do slot do seu tipo.
+
+**Expansões do JUNO-DS (EXP-01 a EXP-10):** são placas SRX e entram nos slots SRX, com os arquivos como a Roland os
+distribui. Os EXP-01, 02 e 03 trazem um número de placa novo (18, 17 e 19), mas os seus patches procuram a placa
+antiga (8, 7 e 9), e por isso ficavam mudos. Desde a v0.3.0 o emulador reconhece esses três pelo conteúdo e corrige o
+número **só na cópia em memória**: o arquivo não muda.
+
+| Arquivo | Aparece como |
+|---|---|
+| EXP-01 | SRX-08 Platinum Trax (JUNO-DS EXP-01) |
+| EXP-02 | SRX-07 Ultimate Keys (JUNO-DS EXP-02) |
+| EXP-03 | SRX-09 World Collection (JUNO-DS EXP-03) |
+
+- Não use um deles junto com a SRX verdadeira de mesmo número (por exemplo, EXP-01 e SRX-08): para o aparelho, as
+  duas seriam a mesma placa.
+- Alguns patches do EXP-01 e do EXP-02 pedem ondas que não existem no arquivo. Esses ficam mudos ou perdem parte do
+  som (cerca de 20 ficam mudos no EXP-02).
+- Um projeto salvo numa versão anterior com um desses três instalado dá boot de novo ao abrir, com a memória do
+  aparelho (patches de usuário) mantida.
+- Medido no XV-3080 emulado. No XV-5080 e no Fantom o ajuste é o mesmo, mas só foi testado com imagens sintéticas.
+
 ## Usar no DAW
 
 - **Logic Pro / GarageBand:** só AU. Logic › Configurações › Plug-in Manager mostra se o AU passou na validação;

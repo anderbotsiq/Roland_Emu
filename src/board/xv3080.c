@@ -299,12 +299,16 @@ const char *xv3080_set_board(xv3080_t *b, scemu_slot_kind_t kind, int slot, cons
 	b->board_id[index] = 0;
 	if (image)
 	{
+		bool renumbered = false;
 		if (srx)
-			wave_descramble(b->wave + base, image, size, WAVE_WIRING_SRX);
+			renumbered = wave_descramble_srx(b->wave + base, image, size);
 		else
 			wave_descramble(b->wave + base, image, size, WAVE_WIRING_SRJV80);
 		space_map_memory(&b->wave_space, (uint32_t)base, (uint32_t)window, b->wave + base, (uint32_t)size, false);
 		b->board_id[index] = wave_hash_add(WAVE_ID_SEED, image, size);
+		/* a renumbered board is another to a saved state, which keeps the numbers the firmware found at power-up */
+		if (renumbered)
+			b->board_id[index] = wave_hash_add(b->board_id[index], &renumbered, sizeof(renumbered));
 	}
 	update_rom_id(b);
 	return NULL;

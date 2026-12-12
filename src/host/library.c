@@ -24,7 +24,7 @@
 #include "synthfs/synthfs.h"
 
 #define DEPTH 6
-#define CACHE_VERSION 12
+#define CACHE_VERSION 13
 #define PASS_SHARE 4             /* the thread busy one part in this many */
 
 /* what the second pass counts, in the order the contents are told; then a board's patches and rhythm sets in the

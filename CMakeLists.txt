@@ -372,6 +372,9 @@ if(SCEMU_BUILD_TOOLS)
 	endif()
 	add_executable(scemu-names src/cli/names.c)
 	target_link_libraries(scemu-names PRIVATE scemu_host)
+	# the JUNO-DS's renumbered SRX boards, on images the test makes (no ROMs)
+	add_executable(scemu-test-boards EXCLUDE_FROM_ALL tools/test-boards/main.c)
+	target_link_libraries(scemu-test-boards PRIVATE scemu_host sljit)
 endif()
 
 # the editor in a window of its own: quickdom's PUGL view
@@ -445,7 +448,7 @@ if(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host AND APPLE)
 	set(SCEMU_MAC_AU_MANUFACTURER ScEm)
 	set(SCEMU_MAC_VENDOR "SoundCarcass Mac")
 	set(SCEMU_MAC_BUNDLE_PREFIX "com.anderbotsiq.scemu." CACHE STRING "the macOS bundles' and plugins' ids, the model's name after it")
-	set(SCEMU_MAC_VERSION 0.2.0)
+	set(SCEMU_MAC_VERSION 0.3.0)
 	# what every model's plugin is built of
 	add_library(scemu_clap INTERFACE)
 	target_include_directories(scemu_clap INTERFACE thirdparty/clap/include)

@@ -14,6 +14,7 @@
 #endif
 #include "host/files.h"
 #include "core/media.h"
+#include "periph/wave_rom.h"
 #include "host/roms.h"
 #include "host/conf.h"
 #include "synthfs/synthfs.h"
@@ -141,6 +142,27 @@ static void set_of(const char *label, char *out, size_t size)
 	out[n] = 0;
 }
 
+static bool file_read_at(void *user, size_t at, uint8_t *out, size_t size)
+{
+	return !fseek(user, (long)at, SEEK_SET) && fread(out, 1, size, user) == size;
+}
+
+/* the JUNO-DS's renumbered expansions by the board each is, and the machines take it for */
+static void renumbered_board(const char *path, scemu_board_info_t *info)
+{
+	static const char *const TITLES[] = { "Ultimate Keys (JUNO-DS EXP-02)", "Platinum Trax (JUNO-DS EXP-01)", "World Collection (JUNO-DS EXP-03)" };
+	FILE *fp = info->label[0] ? NULL : fopen(path, "rb");
+	if (!fp)
+		return;
+	const unsigned number = wave_srx_renumbered(file_read_at, fp);
+	fclose(fp);
+	if (number < 7 || number > 9)
+		return;
+	info->seen = number;
+	snprintf(info->label, sizeof(info->label), "SRX-%02u", number);
+	snprintf(info->title, sizeof(info->title), "%s", TITLES[number - 7]);
+}
+
 bool scemu_board_identify_file(const char *path, scemu_board_info_t *info)
 {
 	memset(info, 0, sizeof(*info));
@@ -158,11 +180,13 @@ bool scemu_board_identify_file(const char *path, scemu_board_info_t *info)
 	info->kind = format == SYFS_FORMAT_SRX ? SCEMU_SLOT_SRX : medium == SYFS_MEDIUM_CARD ? SCEMU_SLOT_PCM : SCEMU_SLOT_SRJV80;
 	syfs_get_str(im, SYFS_ROOT, SYFS_PROP_LABEL, info->name, sizeof(info->name));
 	syfs_get_int(im, SYFS_ROOT, SYFS_PROP_NUMBER, &number);
-	info->number = (unsigned)number;
+	info->number = info->seen = (unsigned)number;
 	info->reissue = info->kind == SCEMU_SLOT_SRX && info->number >= SRX_REISSUE_FIRST;
 	syfs_get_str(im, SYFS_ROOT, SYFS_PROP_MODEL, info->label, sizeof(info->label));
 	syfs_get_str(im, SYFS_ROOT, SYFS_PROP_TITLE, info->title, sizeof(info->title));
 	syfs_close(im);
+	if (info->kind == SCEMU_SLOT_SRX)
+		renumbered_board(path, info);
 	/* another board's number, when its name starts with one as Roland's do */
 	unsigned named;
 	char rest;

@@ -53,6 +53,70 @@ void wave_descramble(uint8_t *out, const uint8_t *in, size_t size, wave_wiring_t
 		descramble_lines(out, in, size, SRJV80_LINES, 19);
 }
 
+#define SRX_BLOCK 0x40000u         /* what the wiring stays within */
+#define SRX_NUMBER_AT 0x40u
+#define SRX_DIRECTORY_AT 0x80u
+#define SRX_RENUMBERED_FIRST 17u   /* to 19: ten more than the board was sold as */
+#define SRX_RENUMBERED_COUNT 3u
+
+static uint32_t be16(const uint8_t *p) { return (uint32_t)p[0] << 8 | p[1]; }
+static uint32_t be32(const uint8_t *p) { return be16(p) << 16 | be16(p + 2); }
+
+unsigned wave_srx_renumbered(bool (*read)(void *user, size_t at, uint8_t *out, size_t size), void *user)
+{
+	/* the XV-3080 patches' bank select (MSB, LSB) on SRX-07, -08 and -09 */
+	static const uint16_t select_of[SRX_RENUMBERED_COUNT] = { 93 << 8 | 11, 93 << 8 | 15, 93 << 8 | 19 };
+	uint8_t *dump = malloc(2 * SRX_BLOCK), *plain = dump ? dump + SRX_BLOCK : NULL;
+	unsigned number = 0;
+	if (!dump || !read(user, 0, dump, SRX_BLOCK) || memcmp(dump, "Roland SRX", 10))
+		return free(dump), 0;
+	wave_descramble(plain, dump, SRX_BLOCK, WAVE_WIRING_SRX);
+	const uint32_t which = be16(plain + SRX_NUMBER_AT) - SRX_RENUMBERED_FIRST, entries = be16(plain + SRX_NUMBER_AT + 2);
+	if (which < SRX_RENUMBERED_COUNT)
+		for (uint32_t n = 0, at = SRX_DIRECTORY_AT; n < entries && at + 16 <= SRX_BLOCK; n++, at += 16)
+		{
+			if (be16(plain + at) != 4 || be16(plain + at + 2) != 6)
+				continue;
+			const uint32_t table = be32(plain + at + 4), in_block = table & (SRX_BLOCK - 1);
+			if (table < WAVE_SRX_SIZE && in_block + 16 <= SRX_BLOCK && read(user, table - in_block, dump, SRX_BLOCK))
+			{
+				wave_descramble(plain, dump, SRX_BLOCK, WAVE_WIRING_SRX);
+				if (be16(plain + in_block + 12) == select_of[which])
+					number = which + SRX_RENUMBERED_FIRST - 10;
+			}
+			break;
+		}
+	free(dump);
+	return number;
+}
+
+typedef struct dump_t
+{
+	const uint8_t *data;
+	size_t size;
+} dump_t;
+
+static bool dump_read(void *user, size_t at, uint8_t *out, size_t size)
+{
+	const dump_t *d = user;
+	if (at > d->size || size > d->size - at)
+		return false;
+	memcpy(out, d->data + at, size);
+	return true;
+}
+
+bool wave_descramble_srx(uint8_t *out, const uint8_t *in, size_t size)
+{
+	dump_t dump = { in, size };
+	const unsigned number = wave_srx_renumbered(dump_read, &dump);
+	wave_descramble(out, in, size, WAVE_WIRING_SRX);
+	if (!number)
+		return false;
+	out[SRX_NUMBER_AT] = 0;
+	out[SRX_NUMBER_AT + 1] = (uint8_t)number;
+	return true;
+}
+
 #define MB(n) ((uint32_t)(n) << 20)
 
 static const wave_dump_t DUMP_SC55 = { WAVE_WIRING_SRJV80, { MB(1), MB(1), MB(1) } };

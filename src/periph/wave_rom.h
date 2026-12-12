@@ -20,6 +20,18 @@ typedef enum wave_wiring
 
 void wave_descramble(uint8_t *out, const uint8_t *in, size_t size, wave_wiring_t wiring);
 
+#define WAVE_SRX_SIZE 0x2000000u
+
+/* Three of the JUNO-DS's expansions (EXP-02, -01 and -03) are SRX-07, -08 and -09 numbered 17, 18 and 19: their own
+ * patches still ask for waves of boards 7, 8 and 9, which no XV finds, and the tones are silent.  The number (7-9) the
+ * patches of such an image ask for, or 0 for any other board: known by its contents, the number it gives and the bank
+ * select its XV-3080 patches are chosen by, which stayed the old board's.  `read` gives `size` bytes of the dump at
+ * `at`, as the chips hold them. */
+unsigned wave_srx_renumbered(bool (*read)(void *user, size_t at, uint8_t *out, size_t size), void *user);
+/* An SRX board's image as wave_descramble, and such a one with that number: in `out` alone, the dump as it is.  True
+ * when it was given. */
+bool wave_descramble_srx(uint8_t *out, const uint8_t *in, size_t size);
+
 #define WAVE_DUMP_CHIPS 6
 
 /* One way a wave set comes as chips: their sizes in board order (0 ends the list) and their wiring. */

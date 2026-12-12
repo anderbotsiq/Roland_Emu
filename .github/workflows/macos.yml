@@ -67,6 +67,11 @@ jobs:
           lipo -info build/scemu-cli
           otool -L build/scemu-cli
 
+      - name: "Teste das placas SRX renumeradas (imagens sintéticas, sem ROMs)"
+        run: |
+          cmake --build build --target scemu-test-boards
+          ./build/scemu-test-boards "$RUNNER_TEMP/board.bin"
+
       - name: Empacotar
         run: |
           set -x

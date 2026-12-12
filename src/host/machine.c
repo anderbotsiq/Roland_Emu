@@ -2353,8 +2353,9 @@ char *scmachine_board_contents(const scemu_board_file_t *boards, int count, int 
 	int64_t v;
 	char text[64];
 	sctext_put(&t, "{");
+	scemu_board_info_t info;
 	if (syfs_get_int(im, SYFS_ROOT, SYFS_PROP_NUMBER, &v))
-		sctext_put(&t, "\"number\":%lld,", (long long)v);
+		sctext_put(&t, "\"number\":%lld,", scemu_board_identify_file(b->path, &info) ? (long long)info.seen : (long long)v);
 	if (syfs_get_str(im, SYFS_ROOT, SYFS_PROP_SHORT_NAME, text, sizeof(text)))
 	{
 		sctext_put(&t, "\"short\":");

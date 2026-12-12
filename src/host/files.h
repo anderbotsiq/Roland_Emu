@@ -63,6 +63,7 @@ typedef struct scemu_board_info
 	char name[17];
 	char card[16];
 	unsigned number;                 /* an SRX board's number: 1-12 the boards, from 0x1f Roland's plugin sets */
+	unsigned seen;                   /* the number a machine sees: number, or a renumbered board's old one (wave_rom.h) */
 	bool reissue;                    /* one of Roland's plugin sets of a board, without its patches: not to be listed */
 	char label[16], title[48];
 } scemu_board_info_t;
