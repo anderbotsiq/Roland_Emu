@@ -124,6 +124,10 @@ typedef struct scemu_board_ops
 	struct analog_stage *(*analog)(void *board);
 	/* whether a memory of that size loads (a shorter one saved before the memory grew); NULL: nvram_size's alone */
 	bool (*nvram_fits)(const void *board, size_t size);
+	/* scemu_set_parallel: false where a helper thread cannot be had; run_block runs the frames with it into the
+	 * pairs given, and is false without one, the frames then to be run one by one.  NULL on a board without */
+	bool (*set_parallel)(void *board, bool on);
+	bool (*run_block)(void *board, int32_t *const out[SCEMU_MAX_OUTPUTS], size_t frames);
 } scemu_board_ops_t;
 
 /* scemu_read's part the boards share: the CPU's mapped memory a byte an address */

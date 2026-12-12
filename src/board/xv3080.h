@@ -13,6 +13,7 @@
 #include "periph/smartmedia.h"
 #include "core/midi_queue.h"
 #include "core/jit.h"
+#include "core/relay.h"
 #include "periph/xv_ga.h"
 #include "analog/xv_out.h"
 
@@ -78,6 +79,12 @@ typedef struct xv3080
 	uint64_t card_back;                 /* the CPU's cycle the card is sensed again after a state's load or a swap */
 	uint8_t card_latch;
 
+	/* the frames on two cores (xv3080_run_block); NULL on one */
+	relay_t *relay;
+	bool effects_standing;              /* the last frame's effects may be running still */
+	bool voices_apart;                  /* the slave's voices are running elsewhere: its interrupt is held */
+	bool slave_int, slave_int_held;
+
 	uint64_t frame;
 	analog_linear_t analog_model;
 	analog_stage_t analog;
@@ -95,6 +102,9 @@ uint32_t xv3080_fixes_known(const uint8_t *program_rom, size_t size);
 void xv3080_release(xv3080_t *b);
 void xv3080_reset(xv3080_t *b);
 void xv3080_run_frame(xv3080_t *b);
+/* a helper thread for xv3080_run_block, which runs the frames with it, their words to the pairs given; false without one */
+bool xv3080_set_parallel(xv3080_t *b, bool on);
+bool xv3080_run_block(xv3080_t *b, int32_t *const out[SCEMU_MAX_OUTPUTS], size_t frames);
 bool xv3080_idle(const xv3080_t *b);
 const char *xv3080_set_board(xv3080_t *b, scemu_slot_kind_t kind, int slot, const void *image, size_t size);
 bool xv3080_has_board(const xv3080_t *b, scemu_slot_kind_t kind, int slot);

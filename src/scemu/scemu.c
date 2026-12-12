@@ -552,6 +552,8 @@ void scemu_process(scemu_t *m, const int32_t *const in[SCEMU_MAX_INPUTS], int32_
 	const int pairs = ops->output_count(b);
 	const int inputs = scemu_input_count(m);
 	m->process_from = ops->frame(b);
+	if (ops->run_block && ops->run_block(b, out, frames))
+		return;
 	for (size_t n = 0; n < frames; n++)
 	{
 		for (int pair = 0; pair < inputs; pair++)
@@ -568,6 +570,11 @@ void scemu_process(scemu_t *m, const int32_t *const in[SCEMU_MAX_INPUTS], int32_
 			out[pair][2 * n + 1] = ops->output(b, pair, 1);
 		}
 	}
+}
+
+bool scemu_set_parallel(scemu_t *m, bool on)
+{
+	return m->ops->set_parallel ? m->ops->set_parallel(&m->board, on) : !on;
 }
 
 void scemu_render(scemu_t *m, int32_t *const out[SCEMU_MAX_OUTPUTS], size_t frames)

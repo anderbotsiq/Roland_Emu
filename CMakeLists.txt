@@ -32,6 +32,12 @@ option(SCEMU_EXTERNAL_EXEC_ALLOCATOR
 	"Do not build sljit's executable-memory allocator; the integrator supplies one through scemu_config" OFF)
 option(SCEMU_H8500_JIT "Build the H8/510 dynamic translator (the interpreter stays the fallback)" ON)
 option(SCEMU_BUILD_PLUGIN "Build the CLAP plugin" ON)
+# the XV-3080 as an LV2 for the Zynthian (docs/zynthian.md); of itself only on one
+set(SCEMU_ON_ZYNTHIAN OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS /zynthian/zynthian-ui)
+	set(SCEMU_ON_ZYNTHIAN ON)
+endif()
+option(SCEMU_BUILD_LV2 "Build the XV-3080's LV2 plugin (Linux)" ${SCEMU_ON_ZYNTHIAN})
 option(SCEMU_SP_ONE_SHOT_MUTE "Silence an S-7xx one-shot voice after its loop (not the measured chip)" ON)
 
 # ---------------------------------------------------------------------------
@@ -106,6 +112,7 @@ add_library(scemu_core STATIC
 	src/core/midi_queue.c
 	src/core/jit.c
 	src/core/bus.c
+	src/core/relay.c
 )
 if(SCEMU_H8500_JIT)
 	target_sources(scemu_core PRIVATE src/cpu/h8500_jit.c)
@@ -114,6 +121,11 @@ endif()
 target_compile_definitions(scemu_core PRIVATE SCEMU_SP_ONE_SHOT_MUTE=$<BOOL:${SCEMU_SP_ONE_SHOT_MUTE}>)
 target_include_directories(scemu_core PUBLIC src)
 target_link_libraries(scemu_core PRIVATE sljit)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	# core/relay.c's helper thread
+	find_package(Threads REQUIRED)
+	target_link_libraries(scemu_core PUBLIC Threads::Threads)
+endif()
 if(NOT MSVC)
 	target_link_libraries(scemu_core PUBLIC m)
 	target_compile_options(scemu_core PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-unused-function)
@@ -322,7 +334,7 @@ if(SCEMU_BUILD_TOOLS)
 	endif()
 endif()
 # libsamplerate for the players and the plugins alike
-if(SCEMU_BUILD_TOOLS OR SCEMU_BUILD_PLUGIN)
+if(SCEMU_BUILD_TOOLS OR SCEMU_BUILD_PLUGIN OR SCEMU_BUILD_LV2)
 	set(BUILD_SHARED_LIBS OFF)
 	set(BUILD_TESTING OFF)
 	set(LIBSAMPLERATE_EXAMPLES OFF)
@@ -349,7 +361,7 @@ endif()
 # settings and machine
 if(TARGET samplerate)
 	add_library(scemu_host STATIC src/host/roms.c src/host/keys.c src/host/build.c src/host/volume.c src/host/resample.c
-		src/host/files.c src/host/glass.c src/host/lcd_font.c src/host/combos.c src/host/conf.c src/host/machine.c src/host/states.c src/host/auxmix.c src/host/drive_sound.c src/host/library.c src/host/contents.c)
+		src/host/files.c src/host/glass.c src/host/lcd_font.c src/host/combos.c src/host/conf.c src/host/machine.c src/host/states.c src/host/auxmix.c src/host/drive_sound.c src/host/library.c src/host/contents.c src/host/warm.c)
 	target_include_directories(scemu_host PUBLIC src)
 	target_link_libraries(scemu_host PUBLIC scemu scemu_smf ZLIB::ZLIB samplerate)
 	target_link_libraries(scemu_host PUBLIC synthfs)
@@ -555,6 +567,28 @@ elseif(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host)
 		target_link_options(scemu_clap PRIVATE -Wl,--exclude-libs,ALL -Wl,--no-undefined
 			-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/plugin/clap_exports.map)
 	endif()
+endif()
+
+# roland-xv3080.lv2, the Zynthian's: the machine alone, without the editor
+if(SCEMU_BUILD_LV2 AND TARGET scemu_host)
+	if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		message(FATAL_ERROR "SCEMU_BUILD_LV2: Linux only")
+	endif()
+	find_path(LV2_INCLUDE_DIR lv2/core/lv2.h)
+	if(NOT LV2_INCLUDE_DIR)
+		message(FATAL_ERROR "SCEMU_BUILD_LV2: no LV2 headers (lv2-dev)")
+	endif()
+	set(LV2_BUNDLE ${CMAKE_BINARY_DIR}/lv2/roland-xv3080.lv2)
+	add_library(scemu_lv2 MODULE src/plugin/lv2/lv2.c)
+	set_target_properties(scemu_lv2 PROPERTIES OUTPUT_NAME roland-xv3080 PREFIX "" SUFFIX ".so"
+		LIBRARY_OUTPUT_DIRECTORY ${LV2_BUNDLE} C_VISIBILITY_PRESET hidden)
+	target_include_directories(scemu_lv2 PRIVATE ${LV2_INCLUDE_DIR})
+	target_link_libraries(scemu_lv2 PRIVATE scemu_host)
+	target_compile_options(scemu_lv2 PRIVATE -Wall -Wextra -Wno-unused-parameter)
+	target_link_options(scemu_lv2 PRIVATE -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL -Wl,--no-undefined)
+	foreach(f manifest.ttl roland-xv3080.ttl)
+		configure_file(src/plugin/lv2/${f} ${LV2_BUNDLE}/${f} COPYONLY)
+	endforeach()
 endif()
 
 # the editor's ABOUT page: the build's version, and the licences of what the binaries have built in

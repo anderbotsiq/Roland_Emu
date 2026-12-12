@@ -706,6 +706,12 @@ bool scemu_idle(const scemu_t *m);
  * silence.  scemu_render is scemu_process with no inputs. */
 void scemu_render(scemu_t *m, int32_t *const out[SCEMU_MAX_OUTPUTS], size_t frames);
 void scemu_process(scemu_t *m, const int32_t *const in[SCEMU_MAX_INPUTS], int32_t *const out[SCEMU_MAX_OUTPUTS], size_t frames);
+/* Has scemu_process and scemu_render run on two cores where the machine can be so divided: the XV-3080, on Linux (its
+ * voices between the two, then a frame's effects beside the CPU's next).  Every word and every state is as on one.
+ * Off, as every machine starts; false where it cannot be had.  The helper thread (core/relay.h) spins through each
+ * call, one priority below the calling thread, and sleeps between them; the machine is still to be driven from one
+ * thread at a time.  Not from the audio thread: it makes or ends a thread. */
+bool scemu_set_parallel(scemu_t *m, bool on);
 
 /* MIDI.  Bytes are raw wire bytes, running status is fine, a message may be split across
  * calls.  The machine has one output, port 0, and one input, port 0; the XV-5080 has a second input, port 1, a Sound

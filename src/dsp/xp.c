@@ -291,6 +291,16 @@ static uint32_t translate(const xp_t *xp, uint32_t address)
 	return address;
 }
 
+bool xp_clear_of_effects(const xp_t *xp, uint32_t offset)
+{
+	const uint32_t address = translate(xp, (offset << 1) & 0x3ffe);
+	if (address < XP_CRAM_BASE || address >= XP_SEND_BASE)
+		return true;
+	if (address < XP_RUN_MASK)
+		return false;
+	return address < XP_HIGHEST_VOICE || (address >= XP_IRQ_STATUS && address < XP_SERIAL_CONFIG) || address == XP_VOICE_SELECT;
+}
+
 static void write_run_mask(xp_t *xp, int word, uint16_t data);
 static void commit_run_mask(xp_t *xp);
 static void decode_cram(xp_slot_t *s, uint16_t c);
@@ -2255,7 +2265,7 @@ uint32_t xp_frame_rate(const xp_t *xp)
 	return xp->frame_rate;
 }
 
-void xp_run_frame(xp_t *xp)
+static inline __attribute__((always_inline)) void voices_frame(xp_t *xp)
 {
 	xp->irq_frame_used = false;
 	clear_named_words(xp);
@@ -2282,11 +2292,23 @@ void xp_run_frame(xp_t *xp)
 		if (paired && bit(n, 0))
 			run_pair(xp, n - 1);
 	}
+}
 
+static inline __attribute__((always_inline)) void effects_frame(xp_t *xp)
+{
 	run_dsp(xp);
 	xp->parity ^= 1;
 	xp->frame_counter++;
 }
+
+void xp_run_frame(xp_t *xp)
+{
+	voices_frame(xp);
+	effects_frame(xp);
+}
+
+void xp_run_voices(xp_t *xp) { voices_frame(xp); }
+void xp_run_effects(xp_t *xp) { effects_frame(xp); }
 
 int32_t xp_output(const xp_t *xp, int channel)
 {

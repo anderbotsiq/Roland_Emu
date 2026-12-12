@@ -206,6 +206,13 @@ uint16_t xp_read(xp_t *xp, uint32_t offset, uint16_t mask);
 void xp_write(xp_t *xp, uint32_t offset, uint16_t data, uint16_t mask);
 
 void xp_run_frame(xp_t *xp);
+/* the frame in its two halves, for a board that runs them apart (board/xv3080.c): the voices, which raise the chip's
+ * interrupts and leave their words on the bus, then the effects, which raise none and keep to the DSP's memories,
+ * registers and program, and the ports */
+void xp_run_voices(xp_t *xp);
+void xp_run_effects(xp_t *xp);
+/* whether the host's access at this word offset keeps clear of all the effects read and write */
+bool xp_clear_of_effects(const xp_t *xp, uint32_t offset);
 /* frames a second: 32 kHz until HIGHEST_VOICE is written, then the clock over three times the DSP's slots */
 uint32_t xp_frame_rate(const xp_t *xp);
 /* what a clock-driven quantity amounts to in one frame at this rate, given its amount in a frame of 32 kHz, and how many frames a span of 32 kHz frames lasts */

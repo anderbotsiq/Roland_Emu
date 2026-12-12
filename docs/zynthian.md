@@ -1,7 +1,10 @@
-# Roland XV no Zynthian
+# Roland XV-3080 no Zynthian
 
-Trabalho em andamento: o emulador do XV-3080, do XV-5080 e do Fantom FA-76 como plugins LV2 no Zynthian (Raspberry
-Pi, Linux arm64).  O código é escrito no Windows, vai pelo GitHub e é compilado no próprio Zynthian.
+Trabalho em andamento: o emulador do XV-3080 como plugin LV2 no Zynthian (Raspberry Pi, Linux arm64).  O código é
+escrito no Windows, vai pelo GitHub e é compilado no próprio Zynthian.
+
+**Escopo**: no Zynthian, só o XV-3080, num único bundle, `roland-xv3080.lv2`.  Nada dos outros modelos do projeto é
+gerado, instalado ou medido lá; o código deles no núcleo fica como está.
 
 ## O aparelho (levantado em 2026-12-12)
 
@@ -58,13 +61,15 @@ alguns nomes conhecidos.  Falta confirmar com uma atualização de verdade (Fase
 
 ## ROMs
 
-Pasta de cada modelo: `/zynthian/zynthian-my-data/files/roland-xv/<modelo>/` (`xv3080`, `xv5080`, `fantom`).  Os
-arquivos são reconhecidos pelo conteúdo; a lista está em [roms.md](roms.md).  Nenhuma ROM vai para este repositório.
+Pasta: `/zynthian/zynthian-my-data/files/roland-xv/xv3080/`.  Os arquivos são reconhecidos pelo conteúdo; a lista
+está em [roms.md](roms.md).  Nenhuma ROM vai para este repositório.
 
 ## Fase 1: o XV-3080 cabe? (medido em 2026-12-12)
 
-**Não no pior caso, como está.**  O critério é 60% de um núcleo (fator 1,7 sobre o tempo real); com as 128 vozes
-tocando, o XV-3080 toma de 71% a 81%.  O XV-5080 e o Fantom não foram medidos: faltam as ROMs.
+**Num núcleo só, não; com dois núcleos e PGO, sim** (os números estão mais abaixo).  O critério é 60% de um núcleo (fator
+1,7 sobre o tempo real); num só, com as 128 vozes tocando, o XV-3080 toma de 71% a 81%.
+
+### Num núcleo só
 
 Build `-O3 -mcpu=native`, 2,4 GHz, sem throttling, até 60 °C (67 °C compilando), blocos de 128 amostras a 48 kHz
 (2667 µs) pelo mesmo resampler dos plugins, com o zynthian-ui e o jackd rodando.  Boot do aparelho: 3 s.
@@ -98,7 +103,7 @@ Com `--no-jit` (só o SH-2 muda): 40% no leve e 265% no pesado.  Não serve como
 
 O código do SH-2 é o do JIT que não está no DSP no fim do teste; pode levar junto um pouco de DSP já trocado.
 
-### O que foi tentado
+### O que foi tentado num núcleo só
 
 | medida | resultado |
 |---|---|
@@ -107,6 +112,79 @@ O código do SH-2 é o do JIT que não está no DSP no fim do teste; pode levar 
 | buffer de 256 | mesma CPU; blocos atrasados caem para 0,1% a 0,4% |
 | ida e volta entre dois núcleos | 0,19 µs (99,9%: 0,28 µs), contra 31 µs de uma amostra |
 
+### Com dois núcleos e PGO (medido em 2026-12-12)
+
+**Cabe.**  No pior caso o núcleo principal fica em 41% (o critério era 60%), e dez minutos seguidos com 127 vozes não
+atrasam nenhum bloco, com o aparelho quieto ou com um FluidSynth tocando junto.
+
+Os dois chips de som do XV-3080 correm ao mesmo tempo, cada um num núcleo (`scemu_set_parallel`, `src/core/relay.c`).
+Em cada amostra o segundo núcleo faz as vozes de um chip enquanto o principal faz as do outro, e depois os efeitos dos
+dois enquanto o principal segue com o SH-2.  O resultado é **idêntico bit a bit** ao de um núcleo só: onze casos
+comparados (conjuntos pesados, um patch, simulação analógica, blocos de 32 a 1024, 44,1 kHz), no áudio e no estado final
+da máquina inteira.
+
+A thread auxiliar:
+
+- roda em `SCHED_FIFO` 64, um nível abaixo dos clientes do JACK (65); o `jackd` usa 70 e 80;
+- não aloca, não espera trava e não toca em arquivo;
+- **nunca roda no núcleo da thread do JACK, mas não é presa a um núcleo fixo**.  Presa, o sistema às vezes punha a thread
+  do JACK justamente nele, e isso deu 4 blocos atrasados em 10 minutos com o FluidSynth.  Solta nos outros, nenhum;
+- se atrasa, o principal faz o trabalho que ela ainda não pegou, e o atraso é contado.
+
+Resultados, com buffer de 128 (2667 µs):
+
+| teste | relógio | núcleo principal | auxiliar | 99,9% dos blocos até | pior bloco | atrasados |
+|---|---|---|---|---|---|---|
+| 10 min, 127 vozes, aparelho quieto | 2,4 GHz | 40,5% | 37,7% | 1672 µs | 2616 µs | **0** de 225 000 |
+| 10 min, 127 vozes, FluidSynth tocando junto | 2,4 GHz | 42,6% | 39,1% | 1761 µs | 2623 µs | **0** de 225 000 |
+| 1 min, 128 vozes, os quatro conjuntos | 2,4 GHz | 40% a 41% | 37% a 38% | | 88% a 96% do prazo | 0 |
+| o mesmo, buffer de 256 | 2,4 GHz | 39,5% | | | 85% do prazo | 0 |
+| 1 min, 128 vozes | 1,5 GHz | 60% a 62% | 52% a 57% | | 130% do prazo | 37 a 48 de 21 375 |
+| o mesmo, buffer de 256 | 1,5 GHz | 60,7% | | | 121% do prazo | 32 de 10 687 |
+
+O núcleo principal por número de vozes:
+
+| vozes | 0–15 | 16 | 32 | 48 | 64 | 80 | 96 | 112 | 128 |
+|---|---|---|---|---|---|---|---|---|---|
+| 2,4 GHz | 25% | 29% | 29% | 31% | 32% | 35% | 36% | 38% | 38% |
+| 1,5 GHz | 35% | 39% | 43% | 46% | 49% | 53% | 55% | 58% | 59% |
+
+Temperatura até 63 °C, sem throttling.  A folga do pior bloco é pequena (98% do prazo): a média não diz tudo, e um
+buffer de 256 no JACK é a saída se aparecer estalo num uso mais pesado do que estes.
+
+### Limites conhecidos
+
+**Voltar da economia de energia.**  Depois de 20 minutos sem toque nem MIDI o Zynthian baixa o relógio para 1,5 GHz.
+A primeira nota o acorda, e o relógio volta de 18 a 83 ms depois dela (oito vezes medido).  Nesse intervalo:
+
+| primeira coisa tocada | blocos atrasados |
+|---|---|
+| um patch, como num teclado | 0, nas cinco vezes |
+| 16 partes de uma vez, 128 vozes em 0,1 s | de 0 a 16 |
+
+Para nem isso acontecer, o próprio Zynthian tem o ajuste: no webconf, em *Interface → UI Options*, **Power-Save delay
+(minutes) = 0** desliga a economia.  Nenhum arquivo dele é editado.
+
+**Carregar outro instrumento enquanto toca.**  Medido com 127 vozes tocando, em 12 cargas de SoundFont e 3 partidas de
+um plugin LV2 (`jalv`):
+
+| o que foi carregado | blocos atrasados por carga | pior bloco | quando |
+|---|---|---|---|
+| SoundFont de 19 MB | 3 a 9 | 4,1 ms | nos primeiros 0,3 s |
+| SoundFont de 148 MB, já na memória | 3 a 12 | 3,2 ms | nos primeiros 0,25 s |
+| SoundFont de 148 MB, lido do cartão | 10 a 15 | 4,3 ms | por 0,1 s, 1,7 s depois |
+| plugin LV2 abrindo | 3 a 7 | 3,1 ms | no começo e 5 s depois |
+
+É disputa pela memória da placa, não falta de núcleo.  Na prática: **não carregar outros instrumentos enquanto toca ao
+vivo**.  Trocar de snapshot carrega instrumentos e deve valer o mesmo; uma troca de verdade ainda não foi medida.
+
+**Trocar o programa dos efeitos.**  Quando a troca de patch ou de performance troca os efeitos, o programa deles é
+recompilado na hora: de 4 a 9 blocos atrasados, o pior de 5 a 14 ms.  Com notas soando, pode dar um estalo.
+
+**A primeira nota depois de carregar.**  O código do SH-2 é traduzido na primeira vez em que roda, e o primeiro acorde
+pesado atrasava uns 11 blocos.  `src/host/warm.c` toca a máquina em silêncio logo depois da carga (2,5 s a mais); com
+isso sobram 1 ou 2, e só com 16 partes de uma vez.
+
 ### Repetir
 
 ```
@@ -114,6 +192,13 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS_RELEASE="-O3 -mcp
 cmake --build build --target scemu-cli scemu-names scemu-bench -j4
 python3 tools/zynthian/make_bench_midi.py /root/bench
 build/scemu-bench /zynthian/zynthian-my-data/files/roland-xv/xv3080 /root/bench/heavy0.mid --perform
+```
+
+Com o PGO (uns 10 minutos, em `build-pgo`) e os dois núcleos, na prioridade de um cliente do JACK:
+
+```
+tools/zynthian/build_pgo.sh /zynthian/zynthian-my-data/files/roland-xv/xv3080
+chrt -f 65 build-pgo/scemu-bench /zynthian/zynthian-my-data/files/roland-xv/xv3080 /root/bench/heavy0.mid --perform --parallel --realtime --lates
 ```
 
 Cuidados:

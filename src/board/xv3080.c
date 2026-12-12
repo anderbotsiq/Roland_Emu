@@ -68,6 +68,12 @@ static void master_irq(void *user, bool state)
 static void slave_irq(void *user, bool state)
 {
 	xv3080_t *b = user;
+	if (b->voices_apart)
+	{
+		b->slave_int = state;
+		b->slave_int_held = true;
+		return;
+	}
 	sh2_set_irq(&b->cpu, SH2_IRQ2, state);
 }
 
@@ -84,6 +90,16 @@ static int32_t slave_link_in(void *user, int strobe)
 }
 
 /* ---------------------------------------------------------------- the SH-2's bus */
+
+/* before the CPU reaches a chip whose last frame's effects may be running on the other core */
+static inline void settle_effects(xv3080_t *b, const xp_t *xp, uint32_t offset)
+{
+	if (__builtin_expect(b->effects_standing, 0) && !xp_clear_of_effects(xp, offset >> 1))
+	{
+		relay_wait(b->relay);
+		b->effects_standing = false;
+	}
+}
 
 #define CARD_LINES 0x3a
 #define CARD_IN 0x01
@@ -164,11 +180,13 @@ static uint8_t bus_read8(void *user, uint32_t address)
 	case DEV_GA:   return offset == CARD_LINES ? card_lines(b) : xv_ga_read(&b->ga, &b->cpu, offset, 0);
 	case DEV_XP0:
 	{
+		settle_effects(b, &b->master, offset);
 		const uint16_t word = xp_read(&b->master, offset >> 1, (address & 1) ? 0x00ff : 0xff00);
 		return (uint8_t)((address & 1) ? word : word >> 8);
 	}
 	case DEV_XP1:
 	{
+		settle_effects(b, &b->slave, offset);
 		const uint16_t word = xp_read(&b->slave, offset >> 1, (address & 1) ? 0x00ff : 0xff00);
 		return (uint8_t)((address & 1) ? word : word >> 8);
 	}
@@ -183,8 +201,8 @@ static uint16_t bus_read16(void *user, uint32_t address)
 	switch (decode(address, &offset))
 	{
 	case DEV_SRAM: return (uint16_t)((b->sram[offset] << 8) | b->sram[offset + 1]);
-	case DEV_XP0:  return xp_read(&b->master, offset >> 1, 0xffff);
-	case DEV_XP1:  return xp_read(&b->slave, offset >> 1, 0xffff);
+	case DEV_XP0:  settle_effects(b, &b->master, offset); return xp_read(&b->master, offset >> 1, 0xffff);
+	case DEV_XP1:  settle_effects(b, &b->slave, offset); return xp_read(&b->slave, offset >> 1, 0xffff);
 	case DEV_NONE: return 0;
 	default:       return (uint16_t)((bus_read8(user, address) << 8) | bus_read8(user, address + 1));
 	}
@@ -204,8 +222,8 @@ static void bus_write8(void *user, uint32_t address, uint8_t data)
 	case DEV_CARD_LATCH: b->card_latch = data; break;
 	case DEV_CARD: card_write(b, data); break;
 	case DEV_GA:   ga_write(b, offset, data); break;
-	case DEV_XP0:  xp_write(&b->master, offset >> 1, (uint16_t)(data * 0x101), (address & 1) ? 0x00ff : 0xff00); break;
-	case DEV_XP1:  xp_write(&b->slave, offset >> 1, (uint16_t)(data * 0x101), (address & 1) ? 0x00ff : 0xff00); break;
+	case DEV_XP0:  settle_effects(b, &b->master, offset); xp_write(&b->master, offset >> 1, (uint16_t)(data * 0x101), (address & 1) ? 0x00ff : 0xff00); break;
+	case DEV_XP1:  settle_effects(b, &b->slave, offset); xp_write(&b->slave, offset >> 1, (uint16_t)(data * 0x101), (address & 1) ? 0x00ff : 0xff00); break;
 	default:       break;
 	}
 }
@@ -221,8 +239,8 @@ static void bus_write16(void *user, uint32_t address, uint16_t data)
 		b->sram[offset + 1] = (uint8_t)data;
 		sh2_jit_written(&b->cpu, 0x00800000 + offset, 2);
 		break;
-	case DEV_XP0:  xp_write(&b->master, offset >> 1, data, 0xffff); break;
-	case DEV_XP1:  xp_write(&b->slave, offset >> 1, data, 0xffff); break;
+	case DEV_XP0:  settle_effects(b, &b->master, offset); xp_write(&b->master, offset >> 1, data, 0xffff); break;
+	case DEV_XP1:  settle_effects(b, &b->slave, offset); xp_write(&b->slave, offset >> 1, data, 0xffff); break;
 	case DEV_NONE: break;
 	default:
 		bus_write8(user, address, (uint8_t)(data >> 8));
@@ -447,6 +465,8 @@ bool xv3080_init(xv3080_t *b, const scemu_roms_t *roms, const scemu_config_t *co
 
 void xv3080_release(xv3080_t *b)
 {
+	relay_close(b->relay);
+	b->relay = NULL;
 	sh2_jit_detach(&b->cpu);
 	xp_release(&b->slave);
 	xp_release(&b->master);
@@ -493,7 +513,8 @@ static bool midi_take(void *user, int port, uint8_t byte)
 	return true;
 }
 
-void xv3080_run_frame(xv3080_t *b)
+/* the frame up to the sound chips: MIDI, the CPU's cycles and the gate array */
+static void run_cpu(xv3080_t *b)
 {
 	const uint32_t rate = xp_frame_rate(&b->master);
 	midi_queue_set_rate(&b->midi, rate);
@@ -522,9 +543,10 @@ void xv3080_run_frame(xv3080_t *b)
 	b->cpu_overshoot = ran > target ? (uint32_t)(ran - target) : 0;
 
 	ga_frame(b);
-	xp_run_frame(&b->master);
-	xp_run_frame(&b->slave);
+}
 
+static void watch_lcd(xv3080_t *b)
+{
 	if (memcmp(b->lcd_seen, b->lcd.out.ddram, sizeof(b->lcd_seen)) != 0)
 	{
 		memcpy(b->lcd_seen, b->lcd.out.ddram, sizeof(b->lcd_seen));
@@ -532,6 +554,10 @@ void xv3080_run_frame(xv3080_t *b)
 		if (lcd_shows(&b->lcd.out, "Memory Damaged"))
 			b->damaged = true;
 	}
+}
+
+static void run_analog(xv3080_t *b)
+{
 	if (b->analog.on)
 	{
 		int32_t words[6];
@@ -539,7 +565,102 @@ void xv3080_run_frame(xv3080_t *b)
 			words[n] = xp_output(&b->master, n);
 		analog_stage_run(&b->analog, words, xp_frame_rate(&b->master));
 	}
+}
+
+void xv3080_run_frame(xv3080_t *b)
+{
+	run_cpu(b);
+	xp_run_frame(&b->master);
+	xp_run_frame(&b->slave);
+	watch_lcd(b);
+	run_analog(b);
 	b->frame++;
+}
+
+/* ---------------------------------------------------------------- the frames on two cores */
+
+/* Within a frame the chips meet only in their effects: the master's take what the slave's clocked out on port A in the
+ * frame before, and the slave's what the master's did in this one.  Their voices touch nothing of each other, so the
+ * two chips' run at once.  The effects raise no interrupt, so the CPU may go on into the next frame while they run, in
+ * their order, on the other core; it waits only where it reaches what they use (settle_effects).  The slave's
+ * interrupt, raised by its voices while the master's run, is given to the CPU after them, where it stood. */
+
+enum { JOB_SLAVE_VOICES, JOB_EFFECTS };
+
+static void relay_run(void *user, int job)
+{
+	xv3080_t *b = user;
+	if (job == JOB_SLAVE_VOICES)
+		xp_run_voices(&b->slave);
+	else
+	{
+		xp_run_effects(&b->master);
+		xp_run_effects(&b->slave);
+	}
+}
+
+static int32_t board_output(const xv3080_t *b, int pair, int channel)
+{
+	return b->analog.on ? b->analog.out[pair * 2 + channel] : xp_output(&b->master, pair * 2 + channel);
+}
+
+/* the effects of the frame before done, and its words */
+static void finish_frame(xv3080_t *b, int32_t *const out[SCEMU_MAX_OUTPUTS], size_t n)
+{
+	relay_wait(b->relay);
+	b->effects_standing = false;
+	run_analog(b);
+	for (int pair = 0; pair < XV3080_OUTPUTS; pair++)
+		if (out[pair])
+		{
+			out[pair][2 * n] = board_output(b, pair, 0);
+			out[pair][2 * n + 1] = board_output(b, pair, 1);
+		}
+}
+
+bool xv3080_run_block(xv3080_t *b, int32_t *const out[SCEMU_MAX_OUTPUTS], size_t frames)
+{
+	if (!b->relay)
+		return false;
+	if (!frames)
+		return true;
+	relay_begin(b->relay);
+	for (size_t n = 0; n < frames; n++)
+	{
+		run_cpu(b);
+		if (n)
+			finish_frame(b, out, n - 1);
+
+		b->voices_apart = true;
+		relay_post(b->relay, JOB_SLAVE_VOICES);
+		xp_run_voices(&b->master);
+		relay_wait(b->relay);
+		b->voices_apart = false;
+		if (b->slave_int_held)
+		{
+			b->slave_int_held = false;
+			sh2_set_irq(&b->cpu, SH2_IRQ2, b->slave_int);
+		}
+
+		b->effects_standing = true;
+		relay_post(b->relay, JOB_EFFECTS);
+		watch_lcd(b);
+		b->frame++;
+	}
+	finish_frame(b, out, frames - 1);
+	relay_end(b->relay);
+	return true;
+}
+
+bool xv3080_set_parallel(xv3080_t *b, bool on)
+{
+	if (on == (b->relay != NULL))
+		return true;
+	if (on)
+		return (b->relay = relay_open(relay_run, b)) != NULL;
+	relay_close(b->relay);
+	b->relay = NULL;
+	return true;
 }
 
 bool xv3080_idle(const xv3080_t *b)
@@ -671,9 +792,11 @@ static int ops_output_count(const void *b) { (void)b; return XV3080_OUTPUTS; }
 
 static int32_t ops_output(const void *board, int pair, int channel)
 {
-	const xv3080_t *b = board;
-	return b->analog.on ? b->analog.out[pair * 2 + channel] : xp_output(&b->master, pair * 2 + channel);
+	return board_output(board, pair, channel);
 }
+
+static bool ops_set_parallel(void *b, bool on) { return xv3080_set_parallel(b, on); }
+static bool ops_run_block(void *b, int32_t *const out[SCEMU_MAX_OUTPUTS], size_t frames) { return xv3080_run_block(b, out, frames); }
 
 static analog_stage_t *ops_analog(void *b) { return &((xv3080_t *)b)->analog; }
 
@@ -866,4 +989,6 @@ const scemu_board_ops_t xv3080_board_ops =
 	ops_fixes_known, ops_fixes,
 	.data_card_writes = ops_data_card_writes,
 	.analog = ops_analog,
+	.set_parallel = ops_set_parallel,
+	.run_block = ops_run_block,
 };

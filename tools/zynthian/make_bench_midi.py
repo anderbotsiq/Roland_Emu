@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The songs scemu-bench plays: heavy0.mid to heavy3.mid (16 parts, for --perform: dense chords held by the pedal, so
-that the machine runs out of voices) and light.mid (one patch, a few notes).
+that the machine runs out of voices), half.mid (the same parts with about half the voices), ramp.mid and light.mid (one patch, a few notes).
 
 Usage: make_bench_midi.py OUTPUT_DIR [--seconds 60]"""
 import os
@@ -52,7 +52,7 @@ class Song:
 CHORDS = [(0, 4, 7, 11, 14), (9, 12, 16, 19, 23), (2, 5, 9, 12, 16), (7, 11, 14, 17, 21)]
 
 
-def heavy(seconds, seed=0):
+def heavy(seconds, seed=0, notes=5, pedal=True):
     s = Song()
     for ch in range(16):
         t = 0.8 + ch * 0.05
@@ -74,10 +74,11 @@ def heavy(seconds, seed=0):
                         s.note(t + k * BEAT / 4, 0.1, ch, key, 100)
                 continue
             s.cc(t, ch, 64, 0)
-            s.cc(t + 0.02, ch, 64, 127)
+            if pedal:
+                s.cc(t + 0.02, ch, 64, 127)
             base = 36 + 12 * (ch % 4)
             for half in range(2):
-                for key in chord:
+                for key in chord[:notes]:
                     s.note(t + 0.03 + half * 2 * BEAT + ch * 0.004, 1.8 * BEAT, ch, base + key, 70 + (ch * 7 + key) % 50)
             for k in range(8):                              # the wheel, and the cutoff where the patch takes it
                 s.cc(t + k * BEAT / 2, ch, 1, (k * 16 + ch * 5) % 128)
@@ -119,6 +120,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     for seed in range(4):                                   # four sets of patches
         heavy(seconds, seed).save(os.path.join(out, 'heavy%d.mid' % seed))
+    heavy(seconds, 0, 1, False).save(os.path.join(out, 'half.mid'))
     ramp(seconds).save(os.path.join(out, 'ramp.mid'))
     light(seconds).save(os.path.join(out, 'light.mid'))
 
