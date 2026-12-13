@@ -165,7 +165,8 @@ A primeira nota o acorda, e o relógio volta de 18 a 83 ms depois dela (oito vez
 | 16 partes de uma vez, 128 vozes em 0,1 s | de 0 a 16 |
 
 Para nem isso acontecer, o próprio Zynthian tem o ajuste: no webconf, em *Interface → UI Options*, **Power-Save delay
-(minutes) = 0** desliga a economia.  Nenhum arquivo dele é editado.
+(minutes) = 0** desliga a economia.  Nenhum arquivo dele é editado.  Neste aparelho já está em 0 (conferido em
+2026-12-13), então este limite não se aplica a ele.
 
 **Carregar outro instrumento enquanto toca.**  Medido com 127 vozes tocando, em 12 cargas de SoundFont e 3 partidas de
 um plugin LV2 (`jalv`):
@@ -178,7 +179,24 @@ um plugin LV2 (`jalv`):
 | plugin LV2 abrindo | 3 a 7 | 3,1 ms | no começo e 5 s depois |
 
 É disputa pela memória da placa, não falta de núcleo.  Na prática: **não carregar outros instrumentos enquanto toca ao
-vivo**.  Trocar de snapshot carrega instrumentos e deve valer o mesmo; uma troca de verdade ainda não foi medida.
+vivo**.
+
+**Trocar de snapshot com o XV-3080 tocando** (medido em 2026-12-13, pela tela do aparelho, com acordes contínuos no
+XV-3080 e no FluidSynth).  O zynthian-ui fecha o plugin e abre outro, mesmo que os dois snapshots o tenham:
+
+| troca | XV-3080 | xruns por troca |
+|---|---|---|
+| XV-3080 nos dois snapshots | **mudo de 4,7 a 4,9 s** (5 vezes) | 0 a 2 |
+| para um snapshot sem ele | cala em 0,1 s (6 vezes) | 0 |
+| de um snapshot sem ele | soa 4,8 s depois do toque (3 vezes) | 1 a 2 |
+| de **ZS3** (cena), no mesmo snapshot | **não para** (4 vezes) | 1 em 10 trocas, de 0,018 ms |
+
+Os xruns, contados em trocas à parte com um tocador em C, vêm de 0,4 a 0,55 s depois do toque e duram de 8 a 65 ms: é o
+Zynthian refazendo as chains.  O FluidSynth, nos dois snapshots, parou no máximo 0,3 s.  Só tocando, 60 s com os dois
+instrumentos, nenhum xrun.
+
+Ao vivo, portanto: **um snapshot só, e uma cena ZS3 para cada som**.  As cenas medidas mudavam o volume do XV-3080; com
+troca de patch, a medir na Fase 4, quando houver a lista de presets.
 
 **Trocar o programa dos efeitos** (resolvido em quase tudo).  O firmware escreve o programa novo dos efeitos ao longo de
 umas 60 amostras, e o JIT recompilava o programa inteiro em cada uma: de 4 a 9 blocos atrasados por troca.  Com os dois
@@ -198,7 +216,7 @@ cada modo); com isso sobram de 1 a 3, e só com 16 partes de uma vez.
 ## Fase 2: o plugin LV2 (testado em 2026-12-12)
 
 `src/plugin/lv2`, opção `SCEMU_BUILD_LV2` do CMake, desligada fora do Zynthian.  Sai em
-`build-pgo/lv2/roland-xv3080.lv2`.  Ainda não está instalado nem habilitado no Zynthian: isso é a Fase 3.
+`build-pgo/lv2/roland-xv3080.lv2`; quem o instala é a Fase 3.
 
 | porta | o que é |
 |---|---|
@@ -234,6 +252,40 @@ transporte do JACK, que é de todo o Zynthian, e o deixa ligado.  Gravar e olhar
 
 O `lv2_validate` reclama de uma coisa só, `lv2:displayPriority`: o LV2 não define essa propriedade, mas é ela que o
 zynthian-ui lê para ordenar os controles (os plugins Calf fazem o mesmo).
+
+## Fase 3: a instalação (feita em 2026-12-13)
+
+No Zynthian, com o projeto em `/root/roland-xv` e as ROMs no lugar:
+
+```
+/root/roland-xv/zynthian/install.sh
+```
+
+Atualiza o código, compila com o PGO (uns 5 minutos, só se o código mudou), põe o bundle em
+`/zynthian/zynthian-plugins/lv2`, registra e habilita o XV-3080 no catálogo, e reinicia a interface só quando precisa.
+Rodar de novo sem novidade não muda nada.  Opções: `--no-update`, `--rebuild`, `--no-restart` e `--remove`, que desfaz a
+instalação e deixa as ROMs e a `nvram.bin`.
+
+- Antes de trocar qualquer coisa, guarda em `/root/backup-roland-xv/DATA/HORA` o catálogo, o último estado aberto, a
+  `nvram.bin` e o bundle anterior.
+- **Catálogo** (`zynthian/catalogue.py`): escrito pelas funções do próprio zynthian-ui, as mesmas do webconf.  A busca
+  padrão dele registra também todo plugin ainda fora da lista, e aqui trocava o "MIDI Channel Filter" pelo do Carla, de
+  mesmo nome; por isso só a linha do XV-3080 é aproveitada.  Se ele for desligado no webconf, continua desligado.
+- **webconf**: tem o catálogo na memória e escreveria o antigo por cima; é reiniciado quando o catálogo muda.
+- **Interface**: lê as portas dos plugins uma vez, ao iniciar.  Reinicia pelo comando dela mesma (`RESTART_UI`), que antes
+  guarda o que está aberto.  Só biblioteca nova não pede reinício: vale na próxima chain.
+
+Conferido no aparelho, pela tela:
+
+| teste | resultado |
+|---|---|
+| lista de instrumentos | "Roland XV-3080" em *Add Instrument Chain*, categoria Synth |
+| chain no canal 2, ao lado do FluidSynth | ligada ao roteador MIDI e ao mixer; toca no canal 2 e não no 1 |
+| página *Sistema* | Modo, Analog simulation e Volume master; o volume muda arrastando na tela |
+| estado salvo e aparelho reiniciado | o XV-3080 volta sozinho, com o volume salvo |
+| plugin fechado pelo Zynthian logo depois de mudar um patch USER | fecha em 0,06 s, com a `nvram.bin` gravada; o Zynthian espera até 5 s |
+
+Falta tocar com o teclado do Anderson: o teste usou notas mandadas ao roteador MIDI.
 
 ### Repetir
 
