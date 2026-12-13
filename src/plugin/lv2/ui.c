@@ -44,6 +44,8 @@
 #define REST 3
 #define REST_BUSY 10               /* where the machine plays so much that the drawing is felt in the memory they share */
 #define REST_MOST 400              /* milliseconds */
+#define EDITOR_STEP 100            /* the editor's clock goes no further than this in a frame: while one is drawn, no answer
+                                    * is read, and what it asks the machine for would run out of time */
 #define BUSY_EVERY 500             /* and then no sooner than this after the last, unless the mouse or a key asks for one */
 
 bool xv_window_asked(void);        /* damage.cpp: the window has events waiting */
@@ -59,6 +61,7 @@ typedef struct ui
 	char run[1024];
 	const char *files[3];
 	struct timespec t0;
+	double editor_at;                  /* its clock, from the window's opening */
 	double rest_until, frame_at, cores_at;   /* now_ms's: the next frame, the last, the next look at where the sound plays */
 	int asked;                         /* identity requests of the editor's since the window opened */
 	bool toggle;                       /* asked for since the last tick: not done inside the host's port_event */
@@ -644,10 +647,12 @@ static int idle(LV2UI_Handle handle)
 	const double began = now_ms(u);
 	if (u->window && began >= u->rest_until && (!u->status.busy || began >= u->frame_at + BUSY_EVERY || xv_window_asked()))
 	{
+		const double step = u->frame_at ? began - u->frame_at : 0;
+		u->editor_at += step < EDITOR_STEP ? step : EDITOR_STEP;
 		u->frame_at = began;
 		thread_apart(u, true);
 		heard_give(u);
-		editor_window_advance(u->window, began);
+		editor_window_advance(u->window, u->editor_at);
 		editor_window_pump(u->window, 0);
 		const double took = now_ms(u) - began, rest = took * (u->status.busy ? REST_BUSY : REST);
 		u->rest_until = began + took + (rest < REST_MOST ? rest : REST_MOST);

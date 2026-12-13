@@ -94,9 +94,10 @@ xv:banco
 		lv2:index 4 ;
 		lv2:symbol "analog" ;
 		lv2:name "Analog simulation" ;
-		pg:group xv:sistema ;
-		lv2:displayPriority 30 ;
-		# on, and off the screen: what it changes cannot be heard on this machine (docs/zynthian.md)
+		pg:group xv:banco ;
+		lv2:displayPriority 5 ;
+		# on, and off the screen: what it changes cannot be heard on this machine (docs/zynthian.md).  The Zynthian counts
+		# it all the same, and numbers a group of more than four: it is in the one of three
 		lv2:portProperty lv2:integer , lv2:toggled , pprop:notOnGUI ;
 		lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 1
 	] , [
