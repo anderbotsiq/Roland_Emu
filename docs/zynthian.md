@@ -196,7 +196,7 @@ Zynthian refazendo as chains.  O FluidSynth, nos dois snapshots, parou no máxim
 instrumentos, nenhum xrun.
 
 Ao vivo, portanto: **um snapshot só, e uma cena ZS3 para cada som**.  As cenas medidas mudavam o volume do XV-3080; com
-troca de patch, a medir na Fase 4, quando houver a lista de presets.
+troca de patch: de nada a 0,15 s de silêncio (Fase 4).
 
 **Trocar o programa dos efeitos** (resolvido em quase tudo).  O firmware escreve o programa novo dos efeitos ao longo de
 umas 60 amostras, e o JIT recompilava o programa inteiro em cada uma: de 4 a 9 blocos atrasados por troca.  Com os dois
@@ -220,10 +220,12 @@ cada modo); com isso sobram de 1 a 3, e só com 16 partes de uma vez.
 
 | porta | o que é |
 |---|---|
-| MIDI, saída L, saída R | em Patch, qualquer canal MIDI toca; em Performance, cada parte no seu canal |
+| MIDI, saída L, saída R | em Patch, qualquer canal MIDI toca; em Performance, ver a Fase 4 |
 | Modo | Patch ou Performance |
-| Analog simulation | liga e desliga, ligada de fábrica |
+| Analog simulation | liga e desliga, ligada de fábrica; fora da tela desde a Fase 4 |
 | Volume master | 0 a 127, de fábrica 64 |
+
+Os outros controles são da Fase 4.
 
 - **ROMs**: em `/zynthian/zynthian-my-data/files/roland-xv/xv3080/`.  A pasta `roland-xv` pode ser outra, pela variável
   `ROLAND_XV_DIR`.  Sem as ROMs o plugin abre, fica mudo e diz no log quais faltam.
@@ -285,7 +287,90 @@ Conferido no aparelho, pela tela:
 | estado salvo e aparelho reiniciado | o XV-3080 volta sozinho, com o volume salvo |
 | plugin fechado pelo Zynthian logo depois de mudar um patch USER | fecha em 0,06 s, com a `nvram.bin` gravada; o Zynthian espera até 5 s |
 
-Falta tocar com o teclado do Anderson: o teste usou notas mandadas ao roteador MIDI.
+O Anderson tocou depois com o teclado dele, sem problema.
+
+## Fase 4: a lista de timbres e as páginas de controle (feita em 2026-12-13)
+
+### Os timbres
+
+`tools/zynthian/xv_names.c` (`xv-names`) liga a máquina com as ROMs e as placas do `config.ini`, seleciona cada programa
+por MIDI e lê o nome no visor dela.  As letras do banco e os algarismos são desenhos do próprio firmware: a ferramenta os
+aprende em programas conhecidos, e só aceita o que o visor confirma.  `zynthian/gen_presets.py` faz disso presets LV2, e o
+`install.sh` roda os dois quando as ROMs, as placas ou o `config.ini` mudam (1 min 34 s, sem placas).  `--presets` refaz a
+lista à força, para quando os patches USER mudarem de nome.
+
+| banco na tela | o que tem | Bank MSB / LSB |
+|---|---|---|
+| Patch USER | 128 | 87 / 0 |
+| Patch PR-A a PR-F | 128 em cada | 87 / 64 a 69 |
+| Patch GM | 256, do General MIDI 2 | 121 / a variação |
+| Ritmo | 4 USER, 12 PR, 9 GM2 | 86 / 0, 86 / 64 a 69, 120 / 0 |
+| Performance | 64 USER, 64 PR | 85 / 0, 64, 65, no canal 16 |
+| Patch XP-A a XP-F | os das placas, se houver | 89 (SR-JV80) e 93 (SRX); ritmos em 88 e 92 |
+
+- São 1305 sem placas.  Os 912 nomes USER e PR foram conferidos por um segundo caminho, o SysEx: todos iguais.  Com duas
+  placas SRX, testado no Windows, aparecem os bancos XP-E e XP-F.
+- Os nomes são das ROMs: a lista é feita no aparelho, em `/zynthian/zynthian-plugins/lv2/roland-xv3080-presets.lv2`, e
+  nunca entra no repositório.
+- As Performances não estavam no pedido.  Entraram porque, sem elas, o controle Modo levaria sempre à mesma.
+- Cada preset ajusta Modo, Bank MSB, Bank LSB e Program.  O plugin espera os quatro assentarem 10 ms, manda uma seleção só
+  e devolve os controles que estavam fora do neutro, porque em Patch a máquina os zera a cada troca.
+- O nome do timbre aparece no mixer e no título da chain.  Numa troca por ZS3 com a tela de controle aberta, os valores
+  mudam na hora, mas o título só se atualiza ao sair e voltar: é da interface do Zynthian.
+
+### As páginas
+
+| página | controles |
+|---|---|
+| Principal | Volume, Pan, Reverb, Chorus |
+| Timbre | Cutoff, Resonance, Attack, Release: de −64 a +63, 0 é o valor do patch |
+| Expressão | Modulation, Portamento, Portamento Time, Bend Range (semitons) |
+| Sistema | Modo, Volume master, Panic |
+| Banco e programa | Program, Bank LSB, Bank MSB |
+
+A quinta página existe porque o `jalv` não enxerga portas escondidas, e um preset não conseguiria ajustá-las.  Antes de
+todas fica *MIDI Controllers*, que o Zynthian põe em qualquer instrumento.
+
+Meios conferidos no firmware: CC 7, 10, 91, 93, 74, 71, 73, 72, 1, 65 e 5, e RPN 0 para o bend; Panic manda CC 64, 123 e
+120.  Só o 123 não basta: com o pedal apertado as notas continuam.
+
+- **Neutros**: Volume 100, Pan 0, Reverb e Chorus 127, Cutoff a Release 0, Bend Range 2.  No neutro o plugin não manda nada
+  e o patch soa como foi feito.  Reverb e Chorus só diminuem: 127 é a quantidade do próprio patch.
+- **O efeito depende do timbre**: um patch sem chorus não muda com o Chorus, nem um sem modulação com Modulation.  Nos kits
+  de ritmo, Cutoff, Resonance e Release não agem.
+- **Analog simulation** saiu da tela: muda de 0 a 0,25 dB, e só nos extremos agudos.  Pela regra de só mostrar o que se
+  ouve, fica ligada e escondida (`pprop:notOnGUI` no `.ttl`).
+- **Performance e canal MIDI**: 89 das 128 Performances de fábrica não têm parte nenhuma no canal 2.  Uma chain que toca
+  num canal só é levada ao canal 1 da máquina; se chegam canais diferentes com menos de 10 s entre eles, como numa música,
+  cada um toca a sua parte.  Escolher outro timbre recomeça a contagem.
+
+`tools/zynthian/test_controls.py` prova cada controle pelo som, nos dois modos: nível, equilíbrio, brilho, ataque, cauda e
+altura das notas, antes e depois.  Todos agem.  Alguns números, em Patch:
+
+| controle | efeito medido |
+|---|---|
+| Volume 40 | −15 dB |
+| Pan −64 e +63 | 22 dB para a esquerda, 19 dB para a direita |
+| Cutoff −45 e +45 | brilho de uns 510 Hz para 310 e 1640 Hz |
+| Attack +45 | −41 dB no primeiro décimo de segundo |
+| Release +50 | +34 dB depois de soltar as teclas |
+| Reverb 0 | −23 dB na cauda |
+| Bend Range 12 | 12,0 semitons (2,1 com 2) |
+| Panic, pedal apertado | de −35 dB para −88 dB, na primeira e na segunda vez |
+
+### No aparelho
+
+| teste | resultado |
+|---|---|
+| escolher banco e timbre pela tela | toca na hora; o `jalv` aplica o preset em 2 a 17 ms |
+| 60 presets seguidos em 6 s | 3 xruns, e continua tocando |
+| MIDI Learn nos 18 controles, com um teclado simulado | todos aprendem e obedecem; Modo só vai a Performance com o valor 127 |
+| troca de ZS3 com troca de timbre, tocando | de nada a 0,15 s de silêncio; 3 xruns em 10 trocas |
+| 60 s tocando pela interface | nenhum xrun |
+| interface reiniciada | volta o timbre, com o Cutoff salvo |
+| 58 s de 16 partes, duas vezes | 2 e 1 xruns; 37% de um núcleo e 35% de outro |
+
+Falta o MIDI Learn com um knob de verdade, do teclado do Anderson.
 
 ### Repetir
 
@@ -301,6 +386,13 @@ Com o PGO (uns 10 minutos, em `build-pgo`) e os dois núcleos, na prioridade de 
 ```
 tools/zynthian/build_pgo.sh /zynthian/zynthian-my-data/files/roland-xv/xv3080 build-pgo scemu-bench scemu_lv2
 chrt -f 65 build-pgo/scemu-bench /zynthian/zynthian-my-data/files/roland-xv/xv3080 /root/bench/heavy0.mid --perform --parallel --realtime --lates
+```
+
+Os controles, um a um, pelo som, numa cópia dos dados (o teste escreve na `nvram.bin`; uns 60 s):
+
+```
+cp -r /zynthian/zynthian-my-data/files/roland-xv /root/bench/data
+/zynthian/venv/bin/python3 tools/zynthian/test_controls.py build-pgo/lv2/roland-xv3080.lv2 /root/bench/data
 ```
 
 Cuidados:

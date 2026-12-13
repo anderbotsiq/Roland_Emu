@@ -4,18 +4,47 @@
 @prefix lv2: <http://lv2plug.in/ns/lv2core#> .
 @prefix midi: <http://lv2plug.in/ns/ext/midi#> .
 @prefix pg: <http://lv2plug.in/ns/ext/port-groups#> .
+@prefix pprop: <http://lv2plug.in/ns/ext/port-props#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix state: <http://lv2plug.in/ns/ext/state#> .
+@prefix units: <http://lv2plug.in/ns/extensions/units#> .
 @prefix urid: <http://lv2plug.in/ns/ext/urid#> .
 @prefix xv: <https://github.com/anderbotsiq/roland-emu#xv3080-> .
 
-# the ports by lv2.c's enum; the pages by pg:group, as docs/zynthian.md tells
+# The ports by lv2.c's enum.  The Zynthian makes a page of each pg:group, the higher lv2:displayPriority first, four
+# controls to a page in the same order (docs/zynthian.md).
 
-xv:system
+xv:principal
+	a pg:Group ;
+	lv2:name "Principal" ;
+	lv2:symbol "principal" ;
+	lv2:displayPriority 40 .
+
+xv:timbre
+	a pg:Group ;
+	lv2:name "Timbre" ;
+	lv2:symbol "timbre" ;
+	lv2:displayPriority 30 .
+
+xv:expressao
+	a pg:Group ;
+	lv2:name "Expressão" ;
+	lv2:symbol "expressao" ;
+	lv2:displayPriority 20 .
+
+xv:sistema
 	a pg:Group ;
 	lv2:name "Sistema" ;
 	lv2:symbol "sistema" ;
 	lv2:displayPriority 10 .
+
+# what a preset sets.  Not pprop:notOnGUI: jalv would not know the ports, and a preset could not set them
+xv:banco
+	a pg:Group ;
+	lv2:name "Banco e programa" ;
+	lv2:symbol "banco" ;
+	lv2:displayPriority 5 .
 
 <https://github.com/anderbotsiq/roland-emu#xv3080>
 	a lv2:Plugin , lv2:InstrumentPlugin , doap:Project ;
@@ -24,9 +53,9 @@ xv:system
 	doap:maintainer [ foaf:name "anderbotsiq" ; foaf:homepage <https://github.com/anderbotsiq/Roland_Emu> ] ;
 	rdfs:comment "A XV-3080 emulada pelo firmware original; as ROMs sao do usuario." ;
 	lv2:minorVersion 0 ;
-	lv2:microVersion 1 ;
+	lv2:microVersion 2 ;
 	lv2:requiredFeature urid:map ;
-	lv2:optionalFeature lv2:hardRTCapable ;
+	lv2:optionalFeature lv2:hardRTCapable , state:threadSafeRestore ;
 	lv2:extensionData state:interface ;
 	lv2:port [
 		a lv2:InputPort , atom:AtomPort ;
@@ -51,27 +80,173 @@ xv:system
 		lv2:index 3 ;
 		lv2:symbol "modo" ;
 		lv2:name "Modo" ;
-		pg:group xv:system ;
+		pg:group xv:sistema ;
 		lv2:displayPriority 40 ;
 		lv2:portProperty lv2:integer , lv2:enumeration ;
 		lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1 ;
-		lv2:scalePoint [ rdfs:label "Patch" ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#value> 0 ] ,
-			[ rdfs:label "Performance" ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#value> 1 ]
+		lv2:scalePoint [ rdfs:label "Patch" ; rdf:value 0 ] , [ rdfs:label "Performance" ; rdf:value 1 ]
 	] , [
 		a lv2:InputPort , lv2:ControlPort ;
 		lv2:index 4 ;
 		lv2:symbol "analog" ;
 		lv2:name "Analog simulation" ;
-		pg:group xv:system ;
+		pg:group xv:sistema ;
 		lv2:displayPriority 30 ;
-		lv2:portProperty lv2:integer , lv2:toggled ;
+		# on, and off the screen: what it changes cannot be heard on this machine (docs/zynthian.md)
+		lv2:portProperty lv2:integer , lv2:toggled , pprop:notOnGUI ;
 		lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 1
 	] , [
 		a lv2:InputPort , lv2:ControlPort ;
 		lv2:index 5 ;
 		lv2:symbol "volume_master" ;
 		lv2:name "Volume master" ;
-		pg:group xv:system ;
+		pg:group xv:sistema ;
 		lv2:displayPriority 20 ;
+		lv2:portProperty lv2:integer ;
 		lv2:default 64 ; lv2:minimum 0 ; lv2:maximum 127
+	] , [
+		a lv2:InputPort , lv2:ControlPort ;
+		lv2:index 6 ;
+		lv2:symbol "volume" ;
+		lv2:name "Volume" ;
+		pg:group xv:principal ;
+		lv2:displayPriority 40 ;
+		lv2:portProperty lv2:integer ;
+		lv2:default 100 ; lv2:minimum 0 ; lv2:maximum 127
+	] , [
+		a lv2:InputPort , lv2:ControlPort ;
+		lv2:index 7 ;
+		lv2:symbol "pan" ;
+		lv2:name "Pan" ;
+		pg:group xv:principal ;
+		lv2:displayPriority 30 ;
+		lv2:portProperty lv2:integer ;
+		lv2:default 0 ; lv2:minimum -64 ; lv2:maximum 63
+	] , [
+		a lv2:InputPort , lv2:ControlPort ;
+		lv2:index 8 ;
+		lv2:symbol "reverb" ;
+		lv2:name "Reverb" ;
+		pg:group xv:principal ;
+		lv2:displayPriority 20 ;
+		lv2:portProperty lv2:integer ;
+		lv2:default 127 ; lv2:minimum 0 ; lv2:maximum 127
+	] , [
+		a lv2:InputPort , lv2:ControlPort ;
+		lv2:index 9 ;
+		lv2:symbol "chorus" ;
+		lv2:name "Chorus" ;
+		pg:group xv:principal ;
+		lv2:displayPriority 10 ;
+		lv2:portProperty lv2:integer ;
+		lv2:default 127 ; lv2:minimum 0 ; lv2:maximum 127
+	] , [
+		a lv2:InputPort , lv2:ControlPort ;
+		lv2:index 10 ;
+		lv2:symbol "cutoff" ;
+		lv2:name "Cutoff" ;
+		pg:group xv:timbre ;
+		lv2:displayPriority 40 ;
+		lv2:portProperty lv2:integer ;
+		lv2:default 0 ; lv2:minimum -64 ; lv2:maximum 63
+	] , [
+		a lv2:InputPort , lv2:ControlPort ;
+		lv2:index 11 ;
+		lv2:symbol "resonance" ;
+		lv2:name "Resonance" ;
+		pg:group xv:timbre ;
+		lv2:displayPriority 30 ;
+		lv2:portProperty lv2:integer ;
+		lv2:default 0 ; lv2:minimum -64 ; lv2:maximum 63
+	] , [
+		a lv2:InputPort , lv2:ControlPort ;
+		lv2:index 12 ;
+		lv2:symbol "attack" ;
+		lv2:name "Attack" ;
+		pg:group xv:timbre ;
+		lv2:displayPriority 20 ;
+		lv2:portProperty lv2:integer ;
+		lv2:default 0 ; lv2:minimum -64 ; lv2:maximum 63
+	] , [
+		a lv2:InputPort , lv2:ControlPort ;
+		lv2:index 13 ;
+		lv2:symbol "release" ;
+		lv2:name "Release" ;
+		pg:group xv:timbre ;
+		lv2:displayPriority 10 ;
+		lv2:portProperty lv2:integer ;
+		lv2:default 0 ; lv2:minimum -64 ; lv2:maximum 63
+	] , [
+		a lv2:InputPort , lv2:ControlPort ;
+		lv2:index 14 ;
+		lv2:symbol "modulation" ;
+		lv2:name "Modulation" ;
+		pg:group xv:expressao ;
+		lv2:displayPriority 40 ;
+		lv2:portProperty lv2:integer ;
+		lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 127
+	] , [
+		a lv2:InputPort , lv2:ControlPort ;
+		lv2:index 15 ;
+		lv2:symbol "portamento" ;
+		lv2:name "Portamento" ;
+		pg:group xv:expressao ;
+		lv2:displayPriority 30 ;
+		lv2:portProperty lv2:integer , lv2:toggled ;
+		lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1
+	] , [
+		a lv2:InputPort , lv2:ControlPort ;
+		lv2:index 16 ;
+		lv2:symbol "portamento_time" ;
+		lv2:name "Portamento Time" ;
+		pg:group xv:expressao ;
+		lv2:displayPriority 20 ;
+		lv2:portProperty lv2:integer ;
+		lv2:default 20 ; lv2:minimum 0 ; lv2:maximum 127
+	] , [
+		a lv2:InputPort , lv2:ControlPort ;
+		lv2:index 17 ;
+		lv2:symbol "bend_range" ;
+		lv2:name "Bend Range" ;
+		pg:group xv:expressao ;
+		lv2:displayPriority 10 ;
+		lv2:portProperty lv2:integer ;
+		units:unit units:semitone12TET ;
+		lv2:default 2 ; lv2:minimum 0 ; lv2:maximum 24
+	] , [
+		a lv2:InputPort , lv2:ControlPort ;
+		lv2:index 18 ;
+		lv2:symbol "panic" ;
+		lv2:name "Panic" ;
+		pg:group xv:sistema ;
+		lv2:displayPriority 10 ;
+		lv2:portProperty pprop:trigger ;
+		lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1
+	] , [
+		a lv2:InputPort , lv2:ControlPort ;
+		lv2:index 19 ;
+		lv2:symbol "bank_msb" ;
+		lv2:name "Bank MSB" ;
+		pg:group xv:banco ;
+		lv2:displayPriority 10 ;
+		lv2:portProperty lv2:integer ;
+		lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 127
+	] , [
+		a lv2:InputPort , lv2:ControlPort ;
+		lv2:index 20 ;
+		lv2:symbol "bank_lsb" ;
+		lv2:name "Bank LSB" ;
+		pg:group xv:banco ;
+		lv2:displayPriority 20 ;
+		lv2:portProperty lv2:integer ;
+		lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 127
+	] , [
+		a lv2:InputPort , lv2:ControlPort ;
+		lv2:index 21 ;
+		lv2:symbol "program" ;
+		lv2:name "Program" ;
+		pg:group xv:banco ;
+		lv2:displayPriority 30 ;
+		lv2:portProperty lv2:integer ;
+		lv2:default -1 ; lv2:minimum -1 ; lv2:maximum 127
 	] .

@@ -31,12 +31,10 @@
 #include "host/resample.h"
 #include "host/volume.h"
 #include "host/warm.h"
+#include "plugin/lv2/profile.h"
 
 #define PLUGIN_URI "https://github.com/anderbotsiq/roland-emu#xv3080"
-#define MODEL "xv3080"
-#ifndef SCEMU_LV2_DATA_DIR
-#define SCEMU_LV2_DATA_DIR "/zynthian/zynthian-my-data/files/roland-xv"
-#endif
+#define MODEL XV_MODEL
 #define PULL 512                   /* the most machine frames at a time */
 #define SHORT_PULL 4               /* and where the converter is short of a few */
 #define KEEP_SECONDS 2             /* between two looks at the SRAM */
@@ -44,8 +42,31 @@
 #define KEEP_APART 60              /* seconds between two writes: the machine notes each patch it is put on there, and
                                     * the file is on an SD card.  What is newer is written as the plugin ends */
 
-/* as xv3080.ttl numbers them */
-enum { PORT_EVENTS, PORT_LEFT, PORT_RIGHT, PORT_MODE, PORT_ANALOG, PORT_VOLUME, PORT_COUNT };
+/* as roland-xv3080.ttl numbers them */
+enum
+{
+	PORT_EVENTS, PORT_LEFT, PORT_RIGHT, PORT_MODE, PORT_ANALOG, PORT_MASTER,
+	PORT_VOLUME, PORT_PAN, PORT_REVERB, PORT_CHORUS,
+	PORT_CUTOFF, PORT_RESONANCE, PORT_ATTACK, PORT_RELEASE,
+	PORT_MODULATION, PORT_PORTAMENTO, PORT_PORTAMENTO_TIME, PORT_BEND_RANGE,
+	PORT_PANIC, PORT_MSB, PORT_LSB, PORT_PROGRAM, PORT_COUNT
+};
+
+/* The controls that are one control change each, and the value at which the machine plays a patch as it was made
+ * (measured, docs/zynthian.md).  Portamento, its time and the bend range are by control_send's own cases. */
+static const struct { uint8_t port, cc, centre, neutral; } CONTROLS[] =
+{
+	{ PORT_VOLUME, 7, 0, 100 }, { PORT_PAN, 10, 64, 0 }, { PORT_REVERB, 91, 0, 127 }, { PORT_CHORUS, 93, 0, 127 },
+	{ PORT_CUTOFF, 74, 64, 0 }, { PORT_RESONANCE, 71, 64, 0 }, { PORT_ATTACK, 73, 64, 0 }, { PORT_RELEASE, 72, 64, 0 },
+	{ PORT_MODULATION, 1, 0, 0 },
+	{ PORT_PORTAMENTO_TIME, 5, 0, 20 }, { PORT_PORTAMENTO, 65, 0, 0 }, { PORT_BEND_RANGE, 0, 0, 2 },
+};
+#define CONTROL_COUNT (sizeof(CONTROLS) / sizeof(CONTROLS[0]))
+
+#define PERFORMANCES 85            /* the bank select MSB of the performances, which are chosen on the control channel */
+#define CONTROL_CHANNEL 15         /* 16, the factory's */
+#define CHANNELS_APART 10          /* seconds: two channels nearer than this play together, further apart the chain was
+                                    * put on another */
 
 enum { COPY_NONE, COPY_WANTED, COPY_MADE };
 
@@ -75,8 +96,19 @@ typedef struct instance
 	float out[2 * PULL];
 	float gain, volume;                /* the port's volume and its gain */
 	int mode, analog;                  /* as last given to the machine; -1 not yet */
+	int sent[PORT_COUNT];              /* the controls' ports as last given to the machine */
+	bool again;                        /* the machine has put them back to its own: those not neutral are due again */
+	bool adopt;                        /* a state's machine has them already */
+	int program[3];                    /* MSB, LSB and program as last seen on the ports; program -1 for none chosen */
+	bool program_due;
+	uint64_t program_at;               /* the host's frame from which they count as at rest */
+	int channel;                       /* the channel last heard, -1 for none yet, and when */
+	uint64_t heard_at;
+	bool several;                      /* more than one at a time: each is a part's own, as in a sequencer's song */
+	bool panicked;
 	scemu_button_t pressed;
 	uint64_t release_at;               /* the machine frame the mode's button is let go at, 0 for none down */
+	uint64_t settled_at;               /* and the one from which the new mode takes programs and controls */
 
 	/* the thread's */
 	pthread_t thread;
@@ -99,38 +131,6 @@ typedef struct instance
 static void note(const char *what, const char *detail)
 {
 	fprintf(stderr, "roland-xv3080: %s%s%s\n", what, detail && *detail ? ": " : "", detail ? detail : "");
-}
-
-static void nvram_path(const instance_t *in, char *out, size_t size)
-{
-	snprintf(out, size, "%s/" MODEL "/nvram.bin", in->dir);
-}
-
-static uint8_t *file_read(const char *path, size_t *size)
-{
-	*size = 0;
-	FILE *f = fopen(path, "rb");
-	if (!f)
-		return NULL;
-	uint8_t *data = NULL;
-	if (fseek(f, 0, SEEK_END) == 0)
-	{
-		const long n = ftell(f);
-		rewind(f);
-		data = n > 0 ? malloc((size_t)n + 1) : NULL;
-		if (data && fread(data, 1, (size_t)n, f) == (size_t)n)
-		{
-			data[n] = 0;
-			*size = (size_t)n;
-		}
-		else
-		{
-			free(data);
-			data = NULL;
-		}
-	}
-	fclose(f);
-	return data;
 }
 
 /* whole or not at all: a file beside it, on the disk before it takes the name */
@@ -171,7 +171,7 @@ static void sram_save(instance_t *in)
 	if (s == in->saved)
 		return;
 	char path[600];
-	nvram_path(in, path, sizeof(path));
+	xv_nvram_path(in->dir, path, sizeof(path));
 	if (file_keep(path, in->sram, in->sram_size))
 		in->saved = s;
 	else
@@ -179,38 +179,6 @@ static void sram_save(instance_t *in)
 }
 
 /* ---------------------------------------------------------------- the machine */
-
-/* config.ini beside the models' folders, if there is one: a profile's keys (host/conf.h: program_version, board,
- * file_ROLE, sh2_interpreter ...) and "cores = 1" for one core */
-static void profile_make(instance_t *in, scgui_profile_t *p)
-{
-	char path[600], ini[600], err[2048] = "";
-	snprintf(path, sizeof(path), "%s/" MODEL ".conf", in->dir);
-	snprintf(ini, sizeof(ini), "%s/config.ini", in->dir);
-	size_t size;
-	char *given = (char *)file_read(ini, &size), *rest = given;
-	char *text = malloc(size + 64);
-	in->two_cores = true;
-	if (text)
-	{
-		size_t n = (size_t)sprintf(text, "model = " MODEL "\nfix_timer_relink = yes\n");
-		for (char *line; rest && (line = strsep(&rest, "\r\n")) != NULL; )
-		{
-			int cores;
-			if (sscanf(line, " cores = %d", &cores) == 1)
-				in->two_cores = cores > 1;
-			else if (line[strspn(line, " \t")] != '[' && strncmp(line + strspn(line, " \t"), "model", 5))
-				n += (size_t)sprintf(text + n, "%s\n", line);
-		}
-		scgui_profile_parse(p, path, text, err, sizeof(err));
-		if (err[0])
-			note(ini, err);
-	}
-	free(text);
-	free(given);
-	if (!p->rom[0] && !p->roms[0])
-		snprintf(p->rom, sizeof(p->rom), "%s/" MODEL, in->dir);
-}
 
 static size_t source(void *user, const float **frames, size_t want)
 {
@@ -234,15 +202,17 @@ static void machine_open(instance_t *in)
 {
 	scmachine_t *mc = in->mc;
 	char path[600], err[2048] = "";
-	profile_make(in, &mc->profile);
+	if (!xv_profile(in->dir, &mc->profile, &in->two_cores, err, sizeof(err)))
+		note("config.ini", err);
+	err[0] = 0;
 	pthread_mutex_lock(&in->given_lock);
 	uint8_t *state = in->given;
 	const size_t state_size = in->given_size;
 	in->given = NULL;
 	pthread_mutex_unlock(&in->given_lock);
-	nvram_path(in, path, sizeof(path));
+	xv_nvram_path(in->dir, path, sizeof(path));
 	size_t size;
-	uint8_t *nvram = file_read(path, &size);
+	uint8_t *nvram = xv_file_read(path, &size);
 	memset(&mc->given, 0, sizeof(mc->given));
 	mc->given.state = state;
 	mc->given.state_size = state_size;
@@ -283,7 +253,15 @@ static void machine_open(instance_t *in)
 	in->rate = mc->rate;
 	in->host_frames = in->machine_frames = 0;
 	in->mode = in->analog = -1;
-	in->release_at = 0;
+	in->release_at = in->settled_at = 0;
+	for (size_t n = 0; n < CONTROL_COUNT; n++)
+		in->sent[CONTROLS[n].port] = CONTROLS[n].neutral;
+	in->program[0] = in->program[1] = 0;
+	in->program[2] = -1;
+	in->program_due = in->again = in->panicked = false;
+	in->adopt = state_size != 0;
+	in->several = false;
+	in->channel = -1;
 	atomic_store(&in->live, true);
 	pthread_mutex_unlock(&in->lock);
 	note("ready", in->two_cores ? "two cores" : "one core");
@@ -351,30 +329,131 @@ static void *thread_main(void *user)
 
 /* ---------------------------------------------------------------- the sound */
 
+static int port_step(const instance_t *in, int port, int otherwise)
+{
+	if (!in->control[port])
+		return otherwise;
+	const float v = *in->control[port];
+	return (int)(v < 0 ? v - 0.5f : v + 0.5f);
+}
+
+/* bytes of the plugin's own, at the block's start */
+static void give(instance_t *in, const uint8_t *bytes, size_t count)
+{
+	scemu_midi_write(in->mc->m, 0, bytes, count, 0);
+	scmachine_queue_put(&in->mc->heard[0], bytes, count);
+}
+
+static void control_give(instance_t *in, int channel, int cc, int value)
+{
+	const uint8_t midi[3] = { (uint8_t)(0xb0 | channel), (uint8_t)cc, (uint8_t)(value < 0 ? 0 : value > 127 ? 127 : value) };
+	give(in, midi, sizeof(midi));
+}
+
+/* the controls that moved, or after a program change, which puts the patch mode's back, all that are not neutral */
+static void controls_give(instance_t *in)
+{
+	const int channel = in->mode == 1 && in->several ? in->channel : 0;
+	for (size_t n = 0; n < CONTROL_COUNT; n++)
+	{
+		const int port = CONTROLS[n].port, neutral = CONTROLS[n].neutral;
+		const int value = port_step(in, port, neutral);
+		/* the knob's portamento time goes with the knob's portamento: a patch may have a time of its own */
+		const bool set = value != neutral || (port == PORT_PORTAMENTO_TIME && port_step(in, PORT_PORTAMENTO, 0));
+		if (value == in->sent[port] && !(in->again && set))
+			continue;
+		in->sent[port] = value;
+		if (port == PORT_BEND_RANGE)
+		{
+			/* RPN 0, and none left selected after it */
+			control_give(in, channel, 101, 0);
+			control_give(in, channel, 100, 0);
+			control_give(in, channel, 6, value);
+			control_give(in, channel, 101, 127);
+			control_give(in, channel, 100, 127);
+		}
+		else if (port == PORT_PORTAMENTO)
+		{
+			if (value)
+				control_give(in, channel, 5, port_step(in, PORT_PORTAMENTO_TIME, 20));
+			control_give(in, channel, 65, value ? 127 : 0);
+		}
+		else
+			control_give(in, channel, CONTROLS[n].cc, value + CONTROLS[n].centre);
+	}
+	in->again = false;
+}
+
+/* a preset's three ports, which may come in over more than one block: chosen once at rest, in the mode they are of */
+static void program_give(instance_t *in)
+{
+	const int now[3] = { port_step(in, PORT_MSB, 0), port_step(in, PORT_LSB, 0), port_step(in, PORT_PROGRAM, -1) };
+	if (memcmp(now, in->program, sizeof(now)))
+	{
+		memcpy(in->program, now, sizeof(now));
+		in->program_due = now[2] >= 0;
+		in->program_at = in->host_frames + (uint64_t)(in->host_rate / 100);
+	}
+	const bool performance = now[0] == PERFORMANCES;
+	if (!in->program_due || performance != (in->mode == 1) || in->host_frames < in->program_at)
+		return;
+	const int channel = performance ? CONTROL_CHANNEL : 0;
+	const uint8_t program[2] = { (uint8_t)(0xc0 | channel), (uint8_t)now[2] };
+	control_give(in, channel, 0, now[0]);
+	control_give(in, channel, 32, now[1]);
+	give(in, program, sizeof(program));
+	in->program_due = false;
+	in->again = true;
+	in->several = false;
+	in->channel = -1;
+}
+
+static void panic(instance_t *in)
+{
+	const int channels = in->mode == 1 ? 16 : 1;
+	for (int channel = 0; channel < channels; channel++)
+	{
+		control_give(in, channel, 64, 0);
+		control_give(in, channel, 123, 0);
+		control_give(in, channel, 120, 0);
+	}
+}
+
 static void to_machine(instance_t *in, const uint8_t *bytes, size_t count, uint32_t time)
 {
-	uint8_t channel[3];
-	/* the patch mode hears one channel, the first; whichever the chain plays on is brought to it */
-	if (bytes[0] < 0xf0 && count <= 3 && in->mode == 0)
+	uint8_t first[3];
+	const bool voice = bytes[0] >= 0x80 && bytes[0] < 0xf0 && count <= 3;
+	if (voice)
 	{
-		memcpy(channel, bytes, count);
-		channel[0] &= 0xf0;
-		bytes = channel;
+		const int channel = bytes[0] & 0x0f;
+		if (in->channel >= 0 && channel != in->channel && !in->several && in->host_frames - in->heard_at < CHANNELS_APART * in->host_rate)
+		{
+			in->several = true;
+			if (in->mode == 1)
+				control_give(in, 0, 123, 0);  /* what was brought to the first channel is let go on another */
+		}
+		in->channel = channel;
+		in->heard_at = in->host_frames;
+		/* The patch mode hears one channel, the first, and so do most performances' layers: whichever one the chain
+		 * plays on is brought to it. */
+		if (in->mode == 0 || !in->several)
+		{
+			memcpy(first, bytes, count);
+			first[0] &= 0xf0;
+			bytes = first;
+		}
 	}
 	const double at = (double)(in->host_frames + time) * in->rate / in->host_rate - (double)in->machine_frames;
 	scemu_midi_write(in->mc->m, 0, bytes, count, at <= 0 ? 0 : (uint32_t)(at + 0.5));
 	scmachine_queue_put(&in->mc->heard[0], bytes, count);
-}
-
-static int port_step(const instance_t *in, int port, int otherwise)
-{
-	return in->control[port] ? (int)(*in->control[port] + 0.5f) : otherwise;
+	if (voice && (bytes[0] & 0xf0) == 0xc0)
+		in->again = true;
 }
 
 static void take_controls(instance_t *in)
 {
 	scemu_t *m = in->mc->m;
-	const float volume = in->control[PORT_VOLUME] ? *in->control[PORT_VOLUME] : SCEMU_VOLUME_UNITY;
+	const float volume = in->control[PORT_MASTER] ? *in->control[PORT_MASTER] : SCEMU_VOLUME_UNITY;
 	if (volume != in->volume)
 	{
 		in->volume = volume;
@@ -390,19 +469,45 @@ static void take_controls(instance_t *in)
 	{
 		scemu_button(m, in->pressed, false);
 		in->release_at = 0;
+		in->settled_at = in->machine_frames + in->rate / 5;
 	}
 	const int mode = port_step(in, PORT_MODE, 0) != 0;
 	if (mode != in->mode && !in->release_at)
 	{
 		/* the panel's own button, down for a twentieth of a second, unless the machine is there already */
 		in->mode = mode;
-		if (scemu_mode(m) != (mode ? SCEMU_MODE_PERFORMANCE : SCEMU_MODE_PATCH))
+		in->again = true;
+		in->several = false;
+		in->channel = -1;
+		if ((scemu_mode(m) == SCEMU_MODE_PERFORMANCE) != (mode == 1))
 		{
 			in->pressed = mode ? SCEMU_BUTTON_PERFORM : SCEMU_BUTTON_PATCH;
 			scemu_button(m, in->pressed, true);
 			in->release_at = in->machine_frames + in->rate / 20;
 		}
 	}
+	if (in->adopt)
+	{
+		for (size_t n = 0; n < CONTROL_COUNT; n++)
+			in->sent[CONTROLS[n].port] = port_step(in, CONTROLS[n].port, CONTROLS[n].neutral);
+		for (int n = 0; n < 3; n++)
+			in->program[n] = port_step(in, PORT_MSB + n, n == 2 ? -1 : 0);
+		in->adopt = in->again = false;
+	}
+	/* while the mode changes the machine takes neither */
+	if (!in->release_at && in->machine_frames >= in->settled_at)
+	{
+		program_give(in);
+		if (!in->program_due || (in->program[0] == PERFORMANCES) != (in->mode == 1))
+			controls_give(in);
+	}
+	/* a trigger (pprop:trigger) is the host's to put back; jalv leaves it up, and the next press would change nothing */
+	const bool pressed = in->control[PORT_PANIC] && *in->control[PORT_PANIC] > 0.5f;
+	if (pressed && !in->panicked)
+		panic(in);
+	in->panicked = pressed;
+	if (pressed)
+		*(float *)in->control[PORT_PANIC] = 0;
 }
 
 static void run(LV2_Handle handle, uint32_t frames)

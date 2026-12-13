@@ -1,13 +1,14 @@
 #!/bin/bash
 # Puts the XV-3080 on a Zynthian: the checkout brought up to date, the plugin built there with its profile, its bundle
-# and its place in the Zynthian's catalogue.  Run again it does only what is missing.  Nothing of the Zynthian's own is
+# its preset list and its place in the Zynthian's catalogue.  Run again it does only what is missing.  Nothing of the Zynthian's own is
 # edited: the bundle goes to the plugins' folder, and the catalogue is written by the functions webconf itself uses
 # (zynthian/catalogue.py).  What is replaced is kept in /root/backup-roland-xv/DATE first.
 #
-#   zynthian/install.sh [--no-update] [--rebuild] [--no-restart] [--remove]
+#   zynthian/install.sh [--no-update] [--rebuild] [--presets] [--no-restart] [--remove]
 #
 # --no-update   the checkout as it is, no git pull
 # --rebuild     built again though nothing changed
+# --presets     the list of patches made again though neither the ROMs nor the boards changed (after USER patches were)
 # --no-restart  the Zynthian's UI left running even where it must start again to see the change
 # --remove      the bundle and the catalogue's entry taken away; the ROMs and nvram.bin stay
 set -e -o pipefail
@@ -16,13 +17,21 @@ URI="https://github.com/anderbotsiq/roland-emu#xv3080"
 BUNDLE=roland-xv3080.lv2
 PLUGINS=/zynthian/zynthian-plugins/lv2
 CONFIG=/zynthian/config
-ROMS=/zynthian/zynthian-my-data/files/roland-xv/xv3080
+PRESETS=roland-xv3080-presets.lv2
+DATA=/zynthian/zynthian-my-data/files/roland-xv
+ROMS=$DATA/xv3080
 
 say() { echo "==> $*"; }
 fail() { echo "ERRO: $*" >&2; exit 1; }
 
 # one line for all that the build is made of
 sources() { { git ls-files -s -- src thirdparty CMakeLists.txt cmake tools/zynthian; git diff -- src CMakeLists.txt cmake tools/zynthian; } | sha1sum | cut -d' ' -f1; }
+
+# one line for all that the list of patches is made of: the ROMs, the boards (config.ini) and what reads them
+names_of() {
+	{ find "$DATA" -type f ! -name "nvram.bin*" -printf '%P %s %T@\n' | sort; cat "$DATA/config.ini" 2>/dev/null || true
+	  cat tools/zynthian/xv_names.c src/plugin/lv2/profile.c zynthian/gen_presets.py; } | sha1sum | cut -d' ' -f1
+}
 
 keep() {
 	local to
@@ -32,6 +41,7 @@ keep() {
 	cp -a /zynthian/zynthian-my-data/snapshots/last_state.zss "$to/" 2>/dev/null || true
 	cp -a "$ROMS/nvram.bin" "$to/" 2>/dev/null || true
 	[ -d "$PLUGINS/$BUNDLE" ] && cp -a "$PLUGINS/$BUNDLE" "$to/"
+	[ -d "$PLUGINS/$PRESETS" ] && cp -a "$PLUGINS/$PRESETS" "$to/"
 	say "Backup em $to"
 }
 
@@ -59,12 +69,13 @@ restart_ui() {
 }
 
 main() {
-	local update=yes rebuild=no remove=no changed=no
+	local update=yes rebuild=no remove=no changed=no presets=no
 	restart=yes
 	for a in "$@"; do
 		case $a in
 			--no-update) update=no ;;
 			--rebuild) rebuild=yes ;;
+			--presets) presets=yes ;;
 			--no-restart) restart=no ;;
 			--remove) remove=yes ;;
 			*) fail "opção desconhecida: $a" ;;
@@ -78,7 +89,7 @@ main() {
 
 	if [ $remove = yes ]; then
 		keep
-		rm -rf "${PLUGINS:?}/$BUNDLE"
+		rm -rf "${PLUGINS:?}/$BUNDLE" "${PLUGINS:?}/$PRESETS"
 		catalogue remove
 		systemctl restart zynthian-webconf
 		restart_ui
@@ -104,14 +115,15 @@ main() {
 		say "Compilando com o perfil de uso (uns 5 minutos; melhor não tocar enquanto isso)"
 		local log
 		log=$(mktemp)
-		tools/zynthian/build_pgo.sh "$ROMS" build-pgo scemu_lv2 > "$log" 2>&1 || { tail -30 "$log"; fail "a compilação falhou: $log"; }
+		tools/zynthian/build_pgo.sh "$ROMS" build-pgo scemu_lv2 xv-names > "$log" 2>&1 || { tail -30 "$log"; fail "a compilação falhou: $log"; }
 		rm -f "$log"
 		sources > $of
 	else
 		say "Compilação em dia"
 	fi
 
-	if diff -rq "build-pgo/lv2/$BUNDLE" "$PLUGINS/$BUNDLE" > /dev/null 2>&1 && catalogue check; then
+	[ "$(cat "$PLUGINS/$PRESETS/made-of" 2>/dev/null)" = "$(names_of)" ] || presets=yes
+	if [ $presets = no ] && diff -rq "build-pgo/lv2/$BUNDLE" "$PLUGINS/$BUNDLE" > /dev/null 2>&1 && catalogue check; then
 		say "Já instalado e em dia: nada a fazer"
 		return
 	fi
@@ -125,6 +137,18 @@ main() {
 	mv "$PLUGINS/../.$BUNDLE.new" "$PLUGINS/$BUNDLE"
 	rm -rf "$PLUGINS/../.$BUNDLE.old"
 	say "Plugin em $PLUGINS/$BUNDLE"
+	if [ $presets = yes ]; then
+		say "Lendo os nomes dos timbres na máquina (uns 2 minutos)"
+		local names
+		names=$(mktemp)
+		nice build-pgo/xv-names "$DATA" > "$names" 2> "$names.log" || { tail -5 "$names.log"; fail "a leitura dos timbres falhou"; }
+		python3 zynthian/gen_presets.py "$names" "$PLUGINS/../.$PRESETS"
+		rm -f "$names" "$names.log"
+		names_of > "$PLUGINS/../.$PRESETS/made-of"
+		rm -rf "${PLUGINS:?}/$PRESETS"
+		mv "$PLUGINS/../.$PRESETS" "$PLUGINS/$PRESETS"
+		changed=yes
+	fi
 	if ! catalogue check; then
 		changed=yes
 		catalogue add
