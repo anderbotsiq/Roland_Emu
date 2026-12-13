@@ -657,10 +657,16 @@ bool xv3080_set_parallel(xv3080_t *b, bool on)
 	if (on == (b->relay != NULL))
 		return true;
 	if (on)
-		return (b->relay = relay_open(relay_run, b)) != NULL;
-	relay_close(b->relay);
-	b->relay = NULL;
-	return true;
+		b->relay = relay_open(relay_run, b);
+	else
+	{
+		relay_close(b->relay);
+		b->relay = NULL;
+	}
+	/* the machine in real time: a new effect program must not cost it a block */
+	xp_set_parts(&b->master, on && b->relay);
+	xp_set_parts(&b->slave, on && b->relay);
+	return !on || b->relay != NULL;
 }
 
 bool xv3080_idle(const xv3080_t *b)

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The songs scemu-bench plays: heavy0.mid to heavy3.mid (16 parts, for --perform: dense chords held by the pedal, so
-that the machine runs out of voices), half.mid (the same parts with about half the voices), ramp.mid and light.mid (one patch, a few notes).
+that the machine runs out of voices), half.mid (the same parts with about half the voices), ramp.mid, light.mid (one patch, a few
+notes) and changes.mid (a patch change every half second, under a held note).
 
 Usage: make_bench_midi.py OUTPUT_DIR [--seconds 60]"""
 import os
@@ -114,6 +115,18 @@ def light(seconds):
     return s
 
 
+def changes(seconds):
+    """a note held over every change: the new patch's effects are written while it sounds"""
+    s = Song()
+    t, k = 0.8, 0
+    while t < seconds - 1:
+        s.patch(t, 0, 87, 64 + k % 6, (k * 37 + 3) % 128)
+        s.note(t + 0.25, BEAT, 0, 60, 100)
+        t += BEAT
+        k += 1
+    return s
+
+
 def main():
     out = sys.argv[1]
     seconds = float(sys.argv[sys.argv.index('--seconds') + 1]) if '--seconds' in sys.argv else 60.0
@@ -123,6 +136,7 @@ def main():
     heavy(seconds, 0, 1, False).save(os.path.join(out, 'half.mid'))
     ramp(seconds).save(os.path.join(out, 'ramp.mid'))
     light(seconds).save(os.path.join(out, 'light.mid'))
+    changes(seconds).save(os.path.join(out, 'changes.mid'))
 
 
 if __name__ == '__main__':

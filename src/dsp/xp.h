@@ -194,6 +194,8 @@ typedef struct xp
 	jit_alloc_t *jit;
 	jit_code_t code[2];
 	xp_frame_fn frame[2];
+	int32_t at;                     /* where a branching program's next part comes in */
+	struct xp_parts *parts;         /* the program compiled a part at a time (xp_set_parts), else NULL */
 	int16_t interp_weights[3][128];
 } xp_t;
 
@@ -206,6 +208,10 @@ uint16_t xp_read(xp_t *xp, uint32_t offset, uint16_t mask);
 void xp_write(xp_t *xp, uint32_t offset, uint16_t data, uint16_t mask);
 
 void xp_run_frame(xp_t *xp);
+/* The program compiled in parts, each again only where it changed and for the frame's parity alone, off unless asked
+ * for.  The firmware writes a program over some sixty frames, and the whole is compiled at each of them: several times
+ * a frame's length, where this is a fraction of one.  What it plays is the same. */
+bool xp_set_parts(xp_t *xp, bool on);
 /* the frame in its two halves, for a board that runs them apart (board/xv3080.c): the voices, which raise the chip's
  * interrupts and leave their words on the bus, then the effects, which raise none and keep to the DSP's memories,
  * registers and program, and the ports */

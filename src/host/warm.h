@@ -10,4 +10,8 @@
 
 void scemu_warm(scemu_t *m);
 
+/* the same in both of an XV's modes, by the panel's own buttons, and the machine left in the one it was in: one part
+ * plays in PATCH, sixteen in PERFORMANCE, and the first chord there finds code the other never ran */
+void scemu_warm_modes(scemu_t *m);
+
 #endif

@@ -27,7 +27,9 @@ python3 tools/zynthian/make_bench_midi.py "$songs" > /dev/null
 for song in heavy0 heavy1 heavy2 heavy3; do
 	"$build/scemu-bench" "$roms" "$songs/$song.mid" --perform --parallel --seconds 12 > /dev/null
 done
-"$build/scemu-bench" "$roms" "$songs/light.mid" --parallel --seconds 12 > /dev/null
+for song in light changes; do
+	"$build/scemu-bench" "$roms" "$songs/$song.mid" --parallel --seconds 12 > /dev/null
+done
 echo "profiles: $(find "$build" -name '*.gcda' | wc -l)"
 
 cmake -S . -B "$build" \

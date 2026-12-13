@@ -55,3 +55,24 @@ void scemu_warm(scemu_t *m)
 	/* until the delays and the reverb have run out */
 	play(m, 4);
 }
+
+static void go(scemu_t *m, scemu_mode_t mode)
+{
+	if (scemu_mode(m) == mode)
+		return;
+	const int button = mode == SCEMU_MODE_PERFORMANCE ? SCEMU_BUTTON_PERFORM : SCEMU_BUTTON_PATCH;
+	scemu_button(m, button, true);
+	play(m, 0.05);
+	scemu_button(m, button, false);
+	play(m, 0.5);
+}
+
+void scemu_warm_modes(scemu_t *m)
+{
+	const scemu_mode_t was = scemu_mode(m);
+	const scemu_mode_t other = was == SCEMU_MODE_PERFORMANCE ? SCEMU_MODE_PATCH : SCEMU_MODE_PERFORMANCE;
+	go(m, other);
+	scemu_warm(m);
+	go(m, was);
+	scemu_warm(m);
+}

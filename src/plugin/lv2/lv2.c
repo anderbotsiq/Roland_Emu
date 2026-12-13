@@ -41,6 +41,8 @@
 #define SHORT_PULL 4               /* and where the converter is short of a few */
 #define KEEP_SECONDS 2             /* between two looks at the SRAM */
 #define KEEP_LOOKS 15              /* looks it may go on changing before it is written all the same */
+#define KEEP_APART 60              /* seconds between two writes: the machine notes each patch it is put on there, and
+                                    * the file is on an SD card.  What is newer is written as the plugin ends */
 
 /* as xv3080.ttl numbers them */
 enum { PORT_EVENTS, PORT_LEFT, PORT_RIGHT, PORT_MODE, PORT_ANALOG, PORT_VOLUME, PORT_COUNT };
@@ -89,6 +91,7 @@ typedef struct instance
 	size_t sram_size;
 	uint32_t seen, saved;              /* its checksums at the last look and in the file */
 	int changing;
+	time_t kept_at;                    /* when it was last written while playing */
 } instance_t;
 
 /* ---------------------------------------------------------------- the files */
@@ -266,7 +269,7 @@ static void machine_open(instance_t *in)
 		note("no second core", "the machine runs on one");
 	/* a state's machine is left as it was */
 	if (!state_size)
-		scemu_warm(mc->m);
+		scemu_warm_modes(mc->m);
 
 	resample_t *rs = resample_open(mc->rate, (uint32_t)(in->host_rate + 0.5), 2, source, in);
 	if (!rs || !in->sram)
@@ -306,11 +309,14 @@ static void sram_look(instance_t *in)
 	if (copy == COPY_MADE)
 	{
 		const uint32_t s = sum(in->sram, in->sram_size);
+		struct timespec now;
+		clock_gettime(CLOCK_MONOTONIC, &now);
 		if (s == in->saved)
 			in->changing = 0;
-		else if (s == in->seen || ++in->changing >= KEEP_LOOKS)
+		else if ((s == in->seen || ++in->changing >= KEEP_LOOKS) && (!in->kept_at || now.tv_sec - in->kept_at >= KEEP_APART))
 		{
 			sram_save(in);
+			in->kept_at = now.tv_sec;
 			in->changing = 0;
 		}
 		in->seen = s;

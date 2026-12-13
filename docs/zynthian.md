@@ -119,8 +119,8 @@ atrasam nenhum bloco, com o aparelho quieto ou com um FluidSynth tocando junto.
 
 Os dois chips de som do XV-3080 correm ao mesmo tempo, cada um num núcleo (`scemu_set_parallel`, `src/core/relay.c`).
 Em cada amostra o segundo núcleo faz as vozes de um chip enquanto o principal faz as do outro, e depois os efeitos dos
-dois enquanto o principal segue com o SH-2.  O resultado é **idêntico bit a bit** ao de um núcleo só: onze casos
-comparados (conjuntos pesados, um patch, simulação analógica, blocos de 32 a 1024, 44,1 kHz), no áudio e no estado final
+dois enquanto o principal segue com o SH-2.  O resultado é **idêntico bit a bit** ao de um núcleo só: treze casos
+comparados (conjuntos pesados, um patch, trocas de patch, simulação analógica, blocos de 32 a 1024, 44,1 kHz), no áudio e no estado final
 da máquina inteira.
 
 A thread auxiliar:
@@ -137,6 +137,7 @@ Resultados, com buffer de 128 (2667 µs):
 |---|---|---|---|---|---|---|
 | 10 min, 127 vozes, aparelho quieto | 2,4 GHz | 40,5% | 37,7% | 1672 µs | 2616 µs | **0** de 225 000 |
 | 10 min, 127 vozes, FluidSynth tocando junto | 2,4 GHz | 42,6% | 39,1% | 1761 µs | 2623 µs | **0** de 225 000 |
+| 10 min, 122 vozes, o código da Fase 2 | 2,4 GHz | 38,0% | 35,3% | 1563 µs | 2076 µs | **0** de 223 875 |
 | 1 min, 128 vozes, os quatro conjuntos | 2,4 GHz | 40% a 41% | 37% a 38% | | 88% a 96% do prazo | 0 |
 | o mesmo, buffer de 256 | 2,4 GHz | 39,5% | | | 85% do prazo | 0 |
 | 1 min, 128 vozes | 1,5 GHz | 60% a 62% | 52% a 57% | | 130% do prazo | 37 a 48 de 21 375 |
@@ -149,7 +150,8 @@ O núcleo principal por número de vozes:
 | 2,4 GHz | 25% | 29% | 29% | 31% | 32% | 35% | 36% | 38% | 38% |
 | 1,5 GHz | 35% | 39% | 43% | 46% | 49% | 53% | 55% | 58% | 59% |
 
-Temperatura até 63 °C, sem throttling.  A folga do pior bloco é pequena (98% do prazo): a média não diz tudo, e um
+Os 3 primeiros segundos ficam fora da conta (`--skip`).  Temperatura até 63 °C, sem throttling.  A folga do pior bloco
+é pequena (98% do prazo com o FluidSynth): a média não diz tudo, e um
 buffer de 256 no JACK é a saída se aparecer estalo num uso mais pesado do que estes.
 
 ### Limites conhecidos
@@ -178,18 +180,66 @@ um plugin LV2 (`jalv`):
 É disputa pela memória da placa, não falta de núcleo.  Na prática: **não carregar outros instrumentos enquanto toca ao
 vivo**.  Trocar de snapshot carrega instrumentos e deve valer o mesmo; uma troca de verdade ainda não foi medida.
 
-**Trocar o programa dos efeitos.**  Quando a troca de patch ou de performance troca os efeitos, o programa deles é
-recompilado na hora: de 4 a 9 blocos atrasados, o pior de 5 a 14 ms.  Com notas soando, pode dar um estalo.
+**Trocar o programa dos efeitos** (resolvido em quase tudo).  O firmware escreve o programa novo dos efeitos ao longo de
+umas 60 amostras, e o JIT recompilava o programa inteiro em cada uma: de 4 a 9 blocos atrasados por troca.  Com os dois
+núcleos ligados ele agora é compilado em partes de 32 passos, só as que mudaram (`xp_set_parts`).  O som continua
+idêntico bit a bit, em 13 casos comparados.
+
+| trocas de patch | antes | agora |
+|---|---|---|
+| no plugin, 32 trocas | 132 xruns | 1 |
+| no plugin, 32 trocas com uma nota presa | 153 xruns | 0 |
+| no `scemu-bench`, 60 trocas com notas (`changes.mid`) | | 6 blocos atrasados de 11 250, o pior de 5,2 ms |
 
 **A primeira nota depois de carregar.**  O código do SH-2 é traduzido na primeira vez em que roda, e o primeiro acorde
-pesado atrasava uns 11 blocos.  `src/host/warm.c` toca a máquina em silêncio logo depois da carga (2,5 s a mais); com
-isso sobram 1 ou 2, e só com 16 partes de uma vez.
+pesado atrasava uns 11 blocos.  `src/host/warm.c` toca a máquina em silêncio logo depois da carga (2,5 s a mais em
+cada modo); com isso sobram de 1 a 3, e só com 16 partes de uma vez.
+
+## Fase 2: o plugin LV2 (testado em 2026-12-12)
+
+`src/plugin/lv2`, opção `SCEMU_BUILD_LV2` do CMake, desligada fora do Zynthian.  Sai em
+`build-pgo/lv2/roland-xv3080.lv2`.  Ainda não está instalado nem habilitado no Zynthian: isso é a Fase 3.
+
+| porta | o que é |
+|---|---|
+| MIDI, saída L, saída R | em Patch, qualquer canal MIDI toca; em Performance, cada parte no seu canal |
+| Modo | Patch ou Performance |
+| Analog simulation | liga e desliga, ligada de fábrica |
+| Volume master | 0 a 127, de fábrica 64 |
+
+- **ROMs**: em `/zynthian/zynthian-my-data/files/roland-xv/xv3080/`.  A pasta `roland-xv` pode ser outra, pela variável
+  `ROLAND_XV_DIR`.  Sem as ROMs o plugin abre, fica mudo e diz no log quais faltam.
+- **`config.ini`**, opcional, na pasta `roland-xv`: as chaves de um perfil do emulador, e `cores = 1` para um núcleo só.
+- **Carga**: numa thread à parte, muda enquanto isso; uns 4 s, com o aquecimento nos dois modos dentro.  Aquecido só em
+  Patch, o primeiro acorde de uma Performance dava de 10 a 12 xruns.
+- **Memória do aparelho** (patches USER, ajustes): em `xv3080/nvram.bin`, gravada fora da thread de áudio, num arquivo
+  temporário que só então toma o nome.  O XV-3080 anota ali cada patch escolhido; para poupar o cartão, grava no máximo
+  uma vez por minuto, e sempre ao fechar.  Se a energia cair, perde-se no máximo o último minuto, mais ou menos.
+- **State LV2**: a máquina inteira, para os hospedeiros que o guardam.  Os snapshots do Zynthian não guardam.
+
+Testes no `jalv`, no JACK do próprio aparelho, sem ligar nada às saídas de som:
+
+| teste | resultado |
+|---|---|
+| 10 min de 16 partes, umas 120 vozes, gravados do começo ao fim | 2 xruns no primeiro acorde, **nenhum depois**; 40,9% de um núcleo e 37,9% de outro; 62 °C, sem throttling |
+| o primeiro minuto disso, três vezes | 1, 3 e 3 xruns: no primeiro acorde, 1 s antes dele (na troca dos patches) e, numa vez só, aos 57 s |
+| 26 trocas de patch em 140 s | `nvram.bin` gravado 3 vezes |
+| patch USER renomeado por SysEx, plugin fechado e reaberto | o nome continua lá |
+| State salvo e posto numa instância nova | volta o patch certo, em 0,1 s |
+| duas instâncias ao mesmo tempo, uma nota em cada | as duas tocam; carga pesada nas duas não foi medida |
+| sem as ROMs; fechado no meio da carga | mudo, sem erro; sai limpo |
+
+Ao repetir no `jalv`: o `jack-smf-player` vai com `-t`.  Com `-n` ele não começa a tocar, e sem nenhum dos dois liga o
+transporte do JACK, que é de todo o Zynthian, e o deixa ligado.  Gravar e olhar o pico: um teste mudo também dá 0 xruns.
+
+O `lv2_validate` reclama de uma coisa só, `lv2:displayPriority`: o LV2 não define essa propriedade, mas é ela que o
+zynthian-ui lê para ordenar os controles (os plugins Calf fazem o mesmo).
 
 ### Repetir
 
 ```
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS_RELEASE="-O3 -mcpu=native -DNDEBUG" -DSCEMU_BUILD_PLUGIN=OFF
-cmake --build build --target scemu-cli scemu-names scemu-bench -j4
+cmake --build build --target scemu-cli scemu-names scemu-bench scemu_lv2 -j4
 python3 tools/zynthian/make_bench_midi.py /root/bench
 build/scemu-bench /zynthian/zynthian-my-data/files/roland-xv/xv3080 /root/bench/heavy0.mid --perform
 ```
@@ -197,7 +247,7 @@ build/scemu-bench /zynthian/zynthian-my-data/files/roland-xv/xv3080 /root/bench/
 Com o PGO (uns 10 minutos, em `build-pgo`) e os dois núcleos, na prioridade de um cliente do JACK:
 
 ```
-tools/zynthian/build_pgo.sh /zynthian/zynthian-my-data/files/roland-xv/xv3080
+tools/zynthian/build_pgo.sh /zynthian/zynthian-my-data/files/roland-xv/xv3080 build-pgo scemu-bench scemu_lv2
 chrt -f 65 build-pgo/scemu-bench /zynthian/zynthian-my-data/files/roland-xv/xv3080 /root/bench/heavy0.mid --perform --parallel --realtime --lates
 ```
 

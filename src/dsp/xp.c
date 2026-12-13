@@ -104,6 +104,55 @@ static int32_t cutoff_decode(const xp_t *xp, int32_t value)
 	return ((exp_sum(xp, value) << 1) >> (15 - ((value >> 14) & 15))) & 0xffffe;
 }
 
+/* ---------------------------------------------------------------- the program in parts */
+
+#define XP_PART_SLOTS 32
+#define XP_PARTS (XP_DSP_SLOTS / XP_PART_SLOTS)
+
+typedef struct xp_part_key
+{
+	int slots, count;               /* the part's, and the frame's cycles */
+	bool payback, by_pc;
+	uint32_t entries;               /* where branches come in */
+	xp_slot_t slot[XP_PART_SLOTS];
+	xp_sched_t sched[XP_PART_SLOTS];
+	uint8_t live[XP_PART_SLOTS];
+} xp_part_key_t;
+
+struct xp_parts
+{
+	bool made;                      /* a program has been compiled */
+	bool stale[2], good[2];         /* a parity's code is of an older program; it is whole */
+	jit_code_t code[2][XP_PARTS];
+	xp_part_key_t key[2][XP_PARTS];
+};
+
+static bool has_code(const xp_t *xp)
+{
+	return xp->parts ? xp->parts->made : xp->frame[0] != NULL;
+}
+
+bool xp_set_parts(xp_t *xp, bool on)
+{
+	if (on == (xp->parts != NULL))
+		return true;
+	if (on)
+	{
+		if (!(xp->parts = calloc(1, sizeof(*xp->parts))))
+			return false;
+		xp->parts->made = xp->frame[0] != NULL;
+	}
+	else
+	{
+		for (int n = 0; n < 2 * XP_PARTS; n++)
+			jit_code_free(xp->jit, &xp->parts->code[n / XP_PARTS][n % XP_PARTS]);
+		free(xp->parts);
+		xp->parts = NULL;
+	}
+	xp->program_dirty = true;
+	return true;
+}
+
 bool xp_init(xp_t *xp, const xp_link_t *link, jit_alloc_t *jit, const bus_t *wave)
 {
 	memset(xp, 0, sizeof(*xp));
@@ -123,6 +172,7 @@ bool xp_init(xp_t *xp, const xp_link_t *link, jit_alloc_t *jit, const bus_t *wav
 
 void xp_release(xp_t *xp)
 {
+	xp_set_parts(xp, false);
 	jit_code_free(xp->jit, &xp->code[0]);
 	jit_code_free(xp->jit, &xp->code[1]);
 	xp->frame[0] = xp->frame[1] = NULL;
@@ -383,7 +433,7 @@ void xp_write(xp_t *xp, uint32_t offset, uint16_t data, uint16_t mask)
 			decode_cram(&xp->slots[i], data);
 		else
 		{
-			if (xp->frame[0])
+			if (has_code(xp))
 				xp->live[i] |= XP_LIVE_CRAM;
 			xp->program_dirty = true;
 		}
@@ -420,7 +470,7 @@ void xp_write(xp_t *xp, uint32_t offset, uint16_t data, uint16_t mask)
 				xp->slots[first].eram_offset = decode_offset(xp, first);
 			else
 			{
-				if (first >= 0 && xp->frame[0])
+				if (first >= 0 && has_code(xp))
 					xp->live[first] |= XP_LIVE_OFFSET;
 				xp->program_dirty = true;
 			}
@@ -2135,6 +2185,28 @@ static bool pays_back(const xp_t *xp)
 	return false;
 }
 
+/* a pc program's step from one slot to the next: the frame's cycles counted, the branch taken; the jumps it leaves open,
+ * each with its target, -1 the frame's end */
+static int e_advance(jit_builder_t *b, int pc, const xp_slot_t *s, int count, block_jump_t *jumps, int jump_count)
+{
+	e_load(b, SLJIT_R3, CELL(dsp.cycle));
+	sljit_emit_op2(b->c, SLJIT_ADD, SLJIT_R3, 0, SLJIT_R3, 0, SLJIT_IMM, 1);
+	e_store(b, CELL(dsp.cycle), SLJIT_R3);
+	jumps[jump_count++] = (block_jump_t){ sljit_emit_cmp(b->c, SLJIT_EQUAL, SLJIT_R3, 0, SLJIT_IMM, count), -1 };
+
+	if (special(s, XP_SPECIAL_BRANCH))
+	{
+		const sljit_s32 condition = branch_condition(s->cram);
+		if (condition == SLJIT_JUMP)
+			jumps[jump_count++] = (block_jump_t){ sljit_emit_jump(b->c, SLJIT_JUMP), branch_target(pc, s->cram) };
+		else if (condition >= 0)
+			jumps[jump_count++] = (block_jump_t){ sljit_emit_cmp(b->c, condition, XP_REG_ACC, 0, SLJIT_IMM, 0), branch_target(pc, s->cram) };
+	}
+	if (pc == XP_DSP_SLOTS - 1)
+		jumps[jump_count++] = (block_jump_t){ sljit_emit_jump(b->c, SLJIT_JUMP), -1 };
+	return jump_count;
+}
+
 static bool compile_by_pc(xp_t *xp, int parity)
 {
 	jit_builder_t b;
@@ -2160,22 +2232,7 @@ static bool compile_by_pc(xp_t *xp, int parity)
 		const xp_slot_t *s = &xp->slots[pc];
 		labels[pc] = sljit_emit_label(b.c);
 		e_slot(&b, pc, s, &xp->sched[pc], parity, true, xp->live[pc], payback);
-
-		e_load(&b, SLJIT_R3, CELL(dsp.cycle));
-		sljit_emit_op2(b.c, SLJIT_ADD, SLJIT_R3, 0, SLJIT_R3, 0, SLJIT_IMM, 1);
-		e_store(&b, CELL(dsp.cycle), SLJIT_R3);
-		jumps[jump_count++] = (block_jump_t){ sljit_emit_cmp(b.c, SLJIT_EQUAL, SLJIT_R3, 0, SLJIT_IMM, slot_count(xp)), -1 };
-
-		if (special(s, XP_SPECIAL_BRANCH))
-		{
-			const sljit_s32 condition = branch_condition(s->cram);
-			if (condition == SLJIT_JUMP)
-				jumps[jump_count++] = (block_jump_t){ sljit_emit_jump(b.c, SLJIT_JUMP), branch_target(pc, s->cram) };
-			else if (condition >= 0)
-				jumps[jump_count++] = (block_jump_t){ sljit_emit_cmp(b.c, condition, XP_REG_ACC, 0, SLJIT_IMM, 0), branch_target(pc, s->cram) };
-		}
-		if (pc == XP_DSP_SLOTS - 1)
-			jumps[jump_count++] = (block_jump_t){ sljit_emit_jump(b.c, SLJIT_JUMP), -1 };
+		jump_count = e_advance(&b, pc, s, slot_count(xp), jumps, jump_count);
 	}
 	struct sljit_label *done = sljit_emit_label(b.c);
 	e_store(&b, CELL(dsp.acc), XP_REG_ACC);
@@ -2211,16 +2268,159 @@ static bool compile_parity(xp_t *xp, int parity)
 	return true;
 }
 
+/* One part of a program.  Between two slots only the accumulator and the product are in registers, so the parts of a
+ * straight line follow one another as they are.  In a branching program a part leaves in xp->at the slot that comes
+ * after it, -1 at the frame's end, and comes in at the slot found there. */
+static bool compile_part(xp_t *xp, jit_code_t *code, int parity, int from, const xp_part_key_t *key)
+{
+	jit_builder_t b;
+	struct sljit_label *labels[XP_PART_SLOTS];
+	struct sljit_jump *enter[XP_PART_SLOTS];
+	block_jump_t jumps[XP_PART_SLOTS * 3];
+	int jump_count = 0;
+	const int to = from + key->slots;
+	jit_code_free(xp->jit, code);
+	if (!jit_begin(&b, xp->jit, 5, 6))
+		return false;
+	e_prologue(&b);
+	if (key->entries)
+	{
+		e_load(&b, SLJIT_R3, CELL(at));
+		for (int i = 0; i < key->slots; i++)
+			if (key->entries >> i & 1)
+				enter[i] = sljit_emit_cmp(b.c, SLJIT_EQUAL, SLJIT_R3, 0, SLJIT_IMM, from + i);
+	}
+	for (int pc = from; pc < to; pc++)
+	{
+		const xp_slot_t *s = &xp->slots[pc];
+		if (key->by_pc)
+			labels[pc - from] = sljit_emit_label(b.c);
+		e_slot(&b, pc, s, &xp->sched[pc], parity, key->by_pc, xp->live[pc], key->payback);
+		if (key->by_pc)
+			jump_count = e_advance(&b, pc, s, key->count, jumps, jump_count);
+	}
+	if (key->by_pc)
+	{
+		/* the fall into the next part, then the ways out, each with its slot */
+		struct sljit_jump *out[XP_PART_SLOTS * 3 + 1];
+		int outs = 0;
+		sljit_emit_op1(b.c, SLJIT_MOV32, CELL(at), SLJIT_IMM, to);
+		out[outs++] = sljit_emit_jump(b.c, SLJIT_JUMP);
+		for (int j = 0; j < jump_count; j++)
+		{
+			const int target = jumps[j].target;
+			if (target >= from && target < to)
+			{
+				sljit_set_label(jumps[j].jump, labels[target - from]);
+				continue;
+			}
+			sljit_set_label(jumps[j].jump, sljit_emit_label(b.c));
+			sljit_emit_op1(b.c, SLJIT_MOV32, CELL(at), SLJIT_IMM, target);
+			out[outs++] = sljit_emit_jump(b.c, SLJIT_JUMP);
+		}
+		struct sljit_label *done = sljit_emit_label(b.c);
+		for (int n = 0; n < outs; n++)
+			sljit_set_label(out[n], done);
+		for (int i = 0; i < key->slots; i++)
+			if (key->entries >> i & 1)
+				sljit_set_label(enter[i], labels[i]);
+	}
+	e_store(&b, CELL(dsp.acc), XP_REG_ACC);
+	e_store(&b, CELL(dsp.product), XP_REG_PPREV);
+	return jit_end(&b, xp->jit, code) != NULL;
+}
+
+/* what a part's code was made of; what it reads from the slot as it runs is left out */
+static void part_key(const xp_t *xp, int from, int to, xp_part_key_t *key)
+{
+	key->slots = to - from;
+	for (int i = from; i < to; i++)
+	{
+		xp_slot_t *s = &key->slot[i - from];
+		memcpy(s, &xp->slots[i], sizeof(*s));
+		if ((xp->live[i] & XP_LIVE_CRAM) && s->function != 0)
+		{
+			s->cram = 0;
+			s->coefficient = s->raw = s->logic = 0;
+		}
+		if (xp->live[i] & XP_LIVE_OFFSET)
+			s->eram_offset = 0;
+		key->sched[i - from] = xp->sched[i];
+		key->live[i - from] = xp->live[i];
+	}
+}
+
+/* the frame's parity brought to the program as it stands */
+static bool parts_ready(xp_t *xp, int parity)
+{
+	struct xp_parts *p = xp->parts;
+	if (!p->stale[parity])
+		return p->good[parity];
+	p->stale[parity] = false;
+	p->made = true;
+	uint32_t entries[XP_PARTS] = { 0 };
+	if (xp->branching)
+		for (int i = 0; i < XP_DSP_SLOTS; i++)
+		{
+			const int target = special(&xp->slots[i], XP_SPECIAL_BRANCH) ? branch_target(i, xp->slots[i].cram) : -1;
+			if (target >= 0)
+				entries[target / XP_PART_SLOTS] |= 1u << (target % XP_PART_SLOTS);
+		}
+	const bool payback = pays_back(xp);
+	const int last = xp->branching ? XP_DSP_SLOTS : slot_count(xp);
+	p->good[parity] = true;
+	for (int n = 0; n * XP_PART_SLOTS < last; n++)
+	{
+		const int from = n * XP_PART_SLOTS, to = last < from + XP_PART_SLOTS ? last : from + XP_PART_SLOTS;
+		xp_part_key_t key;
+		memset(&key, 0, sizeof(key));
+		key.payback = payback;
+		key.by_pc = xp->branching;
+		key.count = xp->branching ? slot_count(xp) : 0;
+		key.entries = entries[n];
+		part_key(xp, from, to, &key);
+		jit_code_t *code = &p->code[parity][n];
+		if (code->entry && !memcmp(&key, &p->key[parity][n], sizeof(key)))
+			continue;
+		memcpy(&p->key[parity][n], &key, sizeof(key));
+		if (!compile_part(xp, code, parity, from, &key))
+			return p->good[parity] = false;
+	}
+	return true;
+}
+
+static void parts_run(xp_t *xp)
+{
+	const jit_code_t *code = xp->parts->code[xp->parity];
+	if (!xp->branching)
+	{
+		for (int n = 0; n * XP_PART_SLOTS < slot_count(xp); n++)
+			((xp_frame_fn)code[n].entry)(xp);
+		return;
+	}
+	xp->dsp.cycle = xp->dsp.land_valid = xp->dsp.strobe_a = xp->dsp.strobe_bcd = xp->dsp.position = 0;
+	for (xp->at = 0; xp->at >= 0 && xp->at < XP_DSP_SLOTS; )
+		((xp_frame_fn)code[xp->at / XP_PART_SLOTS].entry)(xp);
+}
+
 static bool compile_program(xp_t *xp)
 {
 	xp_schedule(xp);
 	xp->compiles++;
+	if (xp->parts)
+	{
+		xp->parts->stale[0] = xp->parts->stale[1] = true;
+		return true;
+	}
 	if (xp->branching)
 		return compile_by_pc(xp, 0) && compile_by_pc(xp, 1);
 	return compile_parity(xp, 0) && compile_parity(xp, 1);
 }
 
 #else
+
+static bool parts_ready(xp_t *xp, int parity) { (void)xp; (void)parity; return false; }
+static void parts_run(xp_t *xp) { (void)xp; }
 
 static bool compile_program(xp_t *xp)
 {
@@ -2249,14 +2449,17 @@ static void run_dsp(xp_t *xp)
 	update_iram_ramps(xp);
 
 	const xp_frame_fn frame = xp->frame[xp->parity];
-	if (!frame)
+	if (xp->parts ? !parts_ready(xp, xp->parity) : !frame)
 	{
 		memset(xp->port_word, 0, sizeof(xp->port_word));
 		return;
 	}
 	if (!xp->branching)
 		frame_ports(xp);
-	frame(xp);
+	if (xp->parts)
+		parts_run(xp);
+	else
+		frame(xp);
 	xp->dsp.cursor--;
 }
 
