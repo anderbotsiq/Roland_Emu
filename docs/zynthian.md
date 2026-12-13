@@ -325,7 +325,7 @@ lista à força, para quando os patches USER mudarem de nome.
 | Principal | Volume, Pan, Reverb, Chorus |
 | Timbre | Cutoff, Resonance, Attack, Release: de −64 a +63, 0 é o valor do patch |
 | Expressão | Modulation, Portamento, Portamento Time, Bend Range (semitons) |
-| Sistema | Modo, Volume master, Panic |
+| Sistema | Modo, Volume master, Panic, Painel VNC (Fase 5) |
 | Banco e programa | Program, Bank LSB, Bank MSB |
 
 A quinta página existe porque o `jalv` não enxerga portas escondidas, e um preset não conseguiria ajustá-las.  Antes de
@@ -402,3 +402,115 @@ Cuidados:
   passa o governor para `powersave`, 1,5 GHz, e tudo fica 1,6 vez mais lento.  Medir com ele acordado.
 - **`perf`**: não instalar o pacote `linux-perf` pelo apt, que traz um kernel novo junto.  Baixar com `apt-get
   download` e extrair com `dpkg -x` numa pasta.
+
+## Fase 5: o painel completo pelo navegador (feita em 2026-12-13)
+
+O painel do XV-3080, o mesmo do plugin do Mac (visor, LEDs, botões, VALUE, editor), numa janela vista do PC ou do celular
+pelo VNC que o Zynthian já tem.
+
+**Abra o painel para editar, feche para tocar.**  Abrir a janela ou trocar de página no editor pode dar um estalo se muita
+coisa estiver tocando.  Aberta e parada, ela não atrasa o áudio.
+
+### Como abrir
+
+1. No webconf, *Interface > UI Options*, a opção **Enable VNC** ligada.  Já está ligada neste aparelho.
+2. Na tela do Zynthian, a chain do XV-3080, página **Sistema**, botão **Painel VNC**.
+3. No navegador do PC ou do celular: `http://zynthian.local:6081/vnc.html`, *Connect*, com a senha do webconf.
+
+O mesmo botão fecha, e o X da janela também.  Fechar não para nem muda o som; abrir de novo mostra o estado do momento.
+O plugin sempre começa com a janela fechada.  Com o VNC desligado o botão não faz nada.
+
+- **Mouse**: clicar nos botões; no VALUE, a rodinha ou arrastar.  **Teclado**: os atalhos de
+  [keybindings.md](keybindings.md), depois de clicar na janela.
+- **O que se escolhe no painel chega ao Zynthian**: Modo, Program, Bank MSB e LSB e Volume master acompanham
+  (que um snapshot ou ZS3 guarde a escolha feita no painel ainda não foi testado).  O contrário também: um timbre escolhido na tela aparece no painel.
+- **Uma edição de parâmetro** (o Level do patch, por exemplo) muda a máquina na hora, mas fica nela, como numa XV de
+  verdade: para não perder, WRITE grava num patch USER.  O snapshot não guarda edições.
+
+### Como é feito
+
+- O bundle tem uma segunda biblioteca, `roland-xv3080-ui.so` (28 MB, com as fontes e o editor), que só o hospedeiro que
+  mostra janelas carrega.  A janela (`src/plugin/lv2/ui.c`) conversa com o plugin por mensagens atom nas portas `events` e
+  `notify`, definidas em `panel.h`, e nunca toca na máquina.
+- **`ui:showInterface`, e não `ui:X11UI`**: com uma janela X11 o Zynthian abre o plugin no `jalv.gtk3`, que termina quando
+  a janela fecha, e o som vai junto.  Com uma janela própria ele usa o `jalv -s`, que continua.  O `zynthian_lv2.py`
+  decide isso procurando palavras nos `.ttl`: o endereço inteiro de `showInterface` tem de estar lá, e nenhum dos nomes
+  dos outros tipos, nem em comentário.
+- O `engine_config.json` guarda o tipo da janela (`"UI": "UI"`); numa instalação de antes do painel, o `install.sh` o
+  corrige (`zynthian/catalogue.py`).
+- A XV-3080 não manda MIDI quando o VALUE troca o patch, e perguntar por SysEx escreve "Now Transmitting" no visor.  O
+  plugin lê a escolha na SRAM da máquina, onde o firmware 1.11 a guarda compactada.
+
+### O custo
+
+O Pi não tem GPU para essa tela: tudo é desenhado pelo processador, na mesma memória de onde sai o som.  Medido com cargas
+artificiais ao lado de 16 partes: conta pura não atrasa o áudio; copiar memória atrasa, muito.  Por isso:
+
+- só os retângulos que mudaram são desenhados e vão para a janela (`damage.cpp`, posto entre a biblioteca da janela e o
+  seu desenho pelo linker, só nesta biblioteca: o CLAP e o Mac não mudam).  Comparado com o desenho inteiro, pixel a
+  pixel, em 69 quadros: no máximo 1 nível em 255 de diferença;
+- o desenho é feito numa thread só, com `nice` 10, fora dos núcleos onde estão a thread do JACK e a auxiliar;
+- cada quadro é seguido de um descanso proporcional.  Com a máquina carregada (acima de 36% do tempo de um bloco), no
+  máximo dois quadros por segundo, salvo se o mouse ou uma tecla pedir, e as notas tocadas deixam de acender no teclado e
+  nos medidores da janela.
+
+| janela aberta | antes | agora |
+|---|---|---|
+| um quadro com música tocando | uns 500 ms de CPU | uns 8 ms |
+| CPU da janela com 16 partes tocando, sem mexer nela | 28% a 46% de um núcleo, já com descanso entre os quadros | menos de 1% |
+| parada, em silêncio | 0,4% | 0,4% |
+| girando o VALUE, dois patches por segundo | | 7% a 9% |
+
+Servidor VNC, com um cliente pedindo a tela como o navegador: de 0 a 2%.
+
+**O áudio** (16 partes, `heavy0.mid`, em Performance; xruns depois do primeiro acorde):
+
+| situação | xruns |
+|---|---|
+| janela fechada, 140 s | 0 |
+| janela abrindo | 4, nos primeiros 2 s |
+| **janela aberta e parada, os 7 minutos seguintes** | **0** |
+| abrir e fechar a janela a cada 3 s, por 60 s | 22 |
+| trocar de página do editor a cada 0,6 s, por 50 s | uns 10 |
+| girar o VALUE em Performance, 2 por segundo, 60 s | 44 |
+| as mesmas trocas de Performance pelo Zynthian, sem janela | 49 |
+
+As três primeiras linhas são da versão instalada, numa instância à parte, com a do Zynthian aberta ao lado.  As quatro de
+baixo são de antes do último ajuste, o limite de dois quadros por segundo.  As trocas de Performance custam quase o mesmo
+com ou sem janela: é a máquina carregando 16 patches.
+
+**Olhar a tela principal do Zynthian pelo VNC** (porta 6080) é outra coisa, do próprio Zynthian: o `x11vnc`.
+Numa das medições, com um cliente ligado a ele, houve uma rajada de uns 100 xruns em uns 3 minutos com a janela do
+XV-3080 fechada.  A causa não foi isolada, mas para tocar ao vivo convém fechar as duas páginas.
+
+### Fechar e reiniciar
+
+Testado no aparelho com a versão instalada, pela tela e pelo comando de reinício do próprio Zynthian:
+
+| teste | resultado |
+|---|---|
+| reiniciar a interface, painel fechado, 3 vezes | o `jalv` sai em 0,8 s; a tela volta em 13 s |
+| reiniciar a interface, painel aberto, 3 vezes | o `jalv` sai em 0,5 a 1,2 s; a tela volta em 13 s |
+| remover a chain com o painel aberto | o `jalv` e a janela saem em 0,9 s |
+| trocar para um snapshot sem o XV-3080, painel aberto, 3 vezes | saem em menos de 1 s |
+| carregar de novo o mesmo snapshot com o painel aberto | o antigo sai, o novo entra com a janela fechada |
+
+Em nenhum caso sobrou processo, thread, janela ou porta do JACK.
+
+**Tela preta ao reiniciar a interface**: aconteceu uma vez, em 2026-12-13, com a versão anterior do plugin aberta, e não
+foi ele.  O retrato das threads mostrou o reinício parado em `rebuild_midi_graph`, à espera da trava do `zynautoconnect`,
+antes de o Zynthian pedir ao plugin que fechasse.  Uma hora e meia antes, um teclado MIDI Bluetooth caiu e voltou, e o
+registro dele falhou (`ZynAutoConnect ERROR: list index out of range`).  `midi_autoconnect` e `audio_autoconnect` pegam a
+trava e não a soltam quando há um erro no meio.  Dali em diante o Zynthian não liga mais nada novo e o *Restart UI* não
+termina.  Para ver se é o caso: `journalctl -u zynthian | grep "ZynAutoConnect ERROR"`.  Para sair dele: `systemctl restart
+zynthian`, ou desligar e ligar o aparelho.
+
+### Limites
+
+- O nome do timbre no título da tela do Zynthian é o do último preset escolhido nela: não muda quando a escolha é feita
+  no painel.  Os controles da página *Banco e programa* mudam.
+- Em GM e GS a escolha não é informada ao Zynthian.
+- Depois de desligar e religar a XV pelo botão POWER, o editor mostra os valores de antes até o READ, como no Mac.
+- As janelas de abrir e salvar arquivos do editor não foram testadas no VNC.
+- Um firmware que não seja o 1.11 toca, mas não informa a escolha do painel.
+
