@@ -187,7 +187,7 @@ XV-3080 e no FluidSynth).  O zynthian-ui fecha o plugin e abre outro, mesmo que 
 | troca | XV-3080 | xruns por troca |
 |---|---|---|
 | XV-3080 nos dois snapshots | **mudo de 4,7 a 4,9 s** (5 vezes) | 0 a 2 |
-| para um snapshot sem ele | cala em 0,1 s (6 vezes) | 0 |
+| para um snapshot sem ele | cala em 0,1 s (3 vezes) | 0 |
 | de um snapshot sem ele | soa 4,8 s depois do toque (3 vezes) | 1 a 2 |
 | de **ZS3** (cena), no mesmo snapshot | **não para** (4 vezes) | 1 em 10 trocas, de 0,018 ms |
 
