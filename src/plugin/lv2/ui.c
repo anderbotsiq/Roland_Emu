@@ -44,6 +44,8 @@
 #define REST 3
 #define REST_BUSY 10               /* where the machine plays so much that the drawing is felt in the memory they share */
 #define REST_MOST 400              /* milliseconds */
+#define OPENING 4000               /* milliseconds from the window's opening in which the control does not close it: it takes a
+                                    * while to show on a browser, and is pressed again */
 #define EDITOR_STEP 100            /* the editor's clock goes no further than this in a frame: while one is drawn, no answer
                                     * is read, and what it asks the machine for would run out of time */
 #define BUSY_EVERY 500             /* and then no sooner than this after the last, unless the mouse or a key asks for one */
@@ -61,6 +63,7 @@ typedef struct ui
 	char run[1024];
 	const char *files[3];
 	struct timespec t0;
+	double opened_at;
 	double editor_at;                  /* its clock, from the window's opening */
 	double rest_until, frame_at, cores_at;   /* now_ms's: the next frame, the last, the next look at where the sound plays */
 	int asked;                         /* identity requests of the editor's since the window opened */
@@ -639,10 +642,13 @@ static int idle(LV2UI_Handle handle)
 	if (u->toggle)
 	{
 		u->toggle = false;
-		if (u->window)
-			window_close(u);
-		else
+		if (!u->window)
+		{
 			window_open(u);
+			u->opened_at = now_ms(u);
+		}
+		else if (now_ms(u) - u->opened_at > OPENING)
+			window_close(u);
 	}
 	const double began = now_ms(u);
 	if (u->window && began >= u->rest_until && (!u->status.busy || began >= u->frame_at + BUSY_EVERY || xv_window_asked()))
