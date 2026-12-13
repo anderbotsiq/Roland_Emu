@@ -9,6 +9,8 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix state: <http://lv2plug.in/ns/ext/state#> .
 @prefix units: <http://lv2plug.in/ns/extensions/units#> .
+@prefix rsz: <http://lv2plug.in/ns/ext/resize-port#> .
+@prefix ui: <http://lv2plug.in/ns/extensions/ui#> .
 @prefix urid: <http://lv2plug.in/ns/ext/urid#> .
 @prefix xv: <https://github.com/anderbotsiq/roland-emu#xv3080-> .
 
@@ -53,14 +55,16 @@ xv:banco
 	doap:maintainer [ foaf:name "anderbotsiq" ; foaf:homepage <https://github.com/anderbotsiq/Roland_Emu> ] ;
 	rdfs:comment "A XV-3080 emulada pelo firmware original; as ROMs sao do usuario." ;
 	lv2:minorVersion 0 ;
-	lv2:microVersion 2 ;
+	lv2:microVersion 4 ;
 	lv2:requiredFeature urid:map ;
 	lv2:optionalFeature lv2:hardRTCapable , state:threadSafeRestore ;
 	lv2:extensionData state:interface ;
+	ui:ui <https://github.com/anderbotsiq/roland-emu#xv3080-painel> ;
 	lv2:port [
 		a lv2:InputPort , atom:AtomPort ;
 		atom:bufferType atom:Sequence ;
-		atom:supports midi:MidiEvent ;
+		atom:supports midi:MidiEvent , <https://github.com/anderbotsiq/roland-emu#xv3080-mensagem> ;
+		rsz:minimumSize 16384 ;
 		lv2:designation lv2:control ;
 		lv2:index 0 ;
 		lv2:symbol "events" ;
@@ -249,4 +253,36 @@ xv:banco
 		lv2:displayPriority 30 ;
 		lv2:portProperty lv2:integer ;
 		lv2:default -1 ; lv2:minimum -1 ; lv2:maximum 127
+	] , [
+		a lv2:InputPort , lv2:ControlPort ;
+		lv2:index 22 ;
+		lv2:symbol "painel" ;
+		lv2:name "Painel VNC" ;
+		rdfs:comment "Abre ou fecha a janela do painel na tela remota (VNC)." ;
+		pg:group xv:sistema ;
+		lv2:displayPriority 5 ;
+		lv2:portProperty pprop:trigger ;
+		lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1
+	] , [
+		# to the panel's window alone (panel.h); it carries no MIDI
+		a lv2:OutputPort , atom:AtomPort ;
+		atom:bufferType atom:Sequence ;
+		atom:supports <https://github.com/anderbotsiq/roland-emu#xv3080-mensagem> ;
+		rsz:minimumSize 16384 ;
+		lv2:index 23 ;
+		lv2:symbol "notify" ;
+		lv2:name "Painel"
+	] .
+
+# The panel's window (ui.c), one of its own.  The Zynthian looks for the kind of a plugin's window by words in this file:
+# the interface below must be written whole, and no other kind's name be anywhere here, or it would take the plugin to
+# a host that ends with its window.
+<https://github.com/anderbotsiq/roland-emu#xv3080-painel>
+	a ui:UI ;
+	lv2:requiredFeature urid:map ;
+	lv2:extensionData ui:idleInterface , <http://lv2plug.in/ns/extensions/ui#showInterface> ;
+	ui:portNotification [
+		ui:plugin <https://github.com/anderbotsiq/roland-emu#xv3080> ;
+		lv2:symbol "notify" ;
+		ui:notifyType atom:Blank
 	] .

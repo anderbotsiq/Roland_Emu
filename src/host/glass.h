@@ -24,6 +24,10 @@ void scemu_glass_blank(const char *model, int pitch, bool clear, uint8_t *rgba, 
 bool scemu_glass(scemu_t *m, const char *model, bool blink, int pitch, bool clear, uint8_t *rgba, int *width,
                  int *height);
 
+/* a character glass (the XVs' and the JVs') from its display alone, for a window without the machine; false for any other */
+bool scemu_glass_lcd(const scemu_lcd_t *lcd, const char *model, bool blink, int pitch, bool clear, uint8_t *rgba, int *width,
+                     int *height);
+
 /* what a panel drawing shows of the glass beside its dots: whether the display is on (its unlit glass shown while it
  * is off) and whether the Sound Canvases' L and R marks are lit; false for a model without a glass */
 bool scemu_glass_state(scemu_t *m, const char *model, bool *display_on, bool *marks);

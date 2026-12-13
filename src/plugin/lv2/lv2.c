@@ -31,9 +31,10 @@
 #include "host/resample.h"
 #include "host/volume.h"
 #include "host/warm.h"
+#include "plugin/lv2/panel.h"
 #include "plugin/lv2/profile.h"
 
-#define PLUGIN_URI "https://github.com/anderbotsiq/roland-emu#xv3080"
+#define PLUGIN_URI XV_PLUGIN_URI
 #define MODEL XV_MODEL
 #define PULL 512                   /* the most machine frames at a time */
 #define SHORT_PULL 4               /* and where the converter is short of a few */
@@ -41,16 +42,6 @@
 #define KEEP_LOOKS 15              /* looks it may go on changing before it is written all the same */
 #define KEEP_APART 60              /* seconds between two writes: the machine notes each patch it is put on there, and
                                     * the file is on an SD card.  What is newer is written as the plugin ends */
-
-/* as roland-xv3080.ttl numbers them */
-enum
-{
-	PORT_EVENTS, PORT_LEFT, PORT_RIGHT, PORT_MODE, PORT_ANALOG, PORT_MASTER,
-	PORT_VOLUME, PORT_PAN, PORT_REVERB, PORT_CHORUS,
-	PORT_CUTOFF, PORT_RESONANCE, PORT_ATTACK, PORT_RELEASE,
-	PORT_MODULATION, PORT_PORTAMENTO, PORT_PORTAMENTO_TIME, PORT_BEND_RANGE,
-	PORT_PANIC, PORT_MSB, PORT_LSB, PORT_PROGRAM, PORT_COUNT
-};
 
 /* The controls that are one control change each, and the value at which the machine plays a patch as it was made
  * (measured, docs/zynthian.md).  Portamento, its time and the bend range are by control_send's own cases. */
@@ -68,6 +59,8 @@ static const struct { uint8_t port, cc, centre, neutral; } CONTROLS[] =
 #define CHANNELS_APART 10          /* seconds: two channels nearer than this play together, further apart the chain was
                                     * put on another */
 
+#define KEY_LEAST 40               /* milliseconds a key of the panel's window stays down at the least */
+
 enum { COPY_NONE, COPY_WANTED, COPY_MADE };
 
 typedef struct instance
@@ -76,8 +69,10 @@ typedef struct instance
 	const float *control[PORT_COUNT];
 	const LV2_Atom_Sequence *events;
 	float *left, *right;
+	LV2_Atom_Sequence *notify;
+	uint32_t notify_room;              /* bytes left there in this block */
 	double host_rate;
-	LV2_URID midi_event, atom_chunk, state_key;
+	LV2_URID midi_event, atom_chunk, atom_sequence, state_key, message;
 	char dir[512];
 
 	scgui_settings_t settings;
@@ -96,6 +91,7 @@ typedef struct instance
 	float out[2 * PULL];
 	float gain, volume;                /* the port's volume and its gain */
 	int mode, analog;                  /* as last given to the machine; -1 not yet */
+	int mode_port;                     /* the mode's port as last seen: the panel changes the mode without it */
 	int sent[PORT_COUNT];              /* the controls' ports as last given to the machine */
 	bool again;                        /* the machine has put them back to its own: those not neutral are due again */
 	bool adopt;                        /* a state's machine has them already */
@@ -109,6 +105,20 @@ typedef struct instance
 	scemu_button_t pressed;
 	uint64_t release_at;               /* the machine frame the mode's button is let go at, 0 for none down */
 	uint64_t settled_at;               /* and the one from which the new mode takes programs and controls */
+	/* the panel's window, where one is open */
+	bool panel;
+	bool panel_pressed;
+	uint32_t panel_sent, panel_had;    /* bytes since it opened, sent and said to have come */
+	uint64_t panel_at;                 /* the host's frame of the next look at the display and the lamps */
+	uint64_t clock;                    /* the host's frames, silent ones too */
+	bool panel_known;                  /* it has had the two below */
+	uint64_t down_at[SCEMU_BUTTON_COUNT];   /* the machine's frame each key went down at, plus one; 0 for up */
+	scemu_lcd_t panel_lcd;
+	panel_status_t panel_status;
+	float load;                        /* the part of a block's time run() takes, of late */
+	bool busy;
+	int expected[3];                   /* the program's ports as the window sets them after a choice made on the panel */
+	bool expecting;
 
 	/* the thread's */
 	pthread_t thread;
@@ -118,6 +128,9 @@ typedef struct instance
 	pthread_mutex_t given_lock;
 	uint8_t *given;                    /* a state to take at the reload, malloc'd */
 	size_t given_size;
+	char power[PANEL_PART + 8];        /* the power switch's request, the thread's while power_due */
+	_Atomic bool power_due;
+	bool was_off;                      /* run()'s: switched off since it last played, its controls back to its own */
 	_Atomic int copy;
 	uint8_t *sram;                     /* run()'s copy of the battery SRAM */
 	size_t sram_size;
@@ -252,7 +265,8 @@ static void machine_open(instance_t *in)
 	in->rs = rs;
 	in->rate = mc->rate;
 	in->host_frames = in->machine_frames = 0;
-	in->mode = in->analog = -1;
+	in->mode = in->mode_port = in->analog = -1;
+	in->expecting = in->panel_known = false;
 	in->release_at = in->settled_at = 0;
 	for (size_t n = 0; n < CONTROL_COUNT; n++)
 		in->sent[CONTROLS[n].port] = CONTROLS[n].neutral;
@@ -319,6 +333,11 @@ static void *thread_main(void *user)
 		{
 			machine_close(in);
 			machine_open(in);
+		}
+		else if (atomic_load(&in->power_due))
+		{
+			free(scmachine_request(in->mc, in->power));
+			atomic_store(&in->power_due, false);
 		}
 		else if (!woken && atomic_load(&in->live))
 			sram_look(in);
@@ -391,7 +410,10 @@ static void program_give(instance_t *in)
 	if (memcmp(now, in->program, sizeof(now)))
 	{
 		memcpy(in->program, now, sizeof(now));
-		in->program_due = now[2] >= 0;
+		/* what the panel chose is there already, and only told to the ports */
+		in->program_due = now[2] >= 0 && !(in->expecting && !memcmp(now, in->expected, sizeof(now)));
+		if (!in->program_due)
+			in->expecting = false;
 		in->program_at = in->host_frames + (uint64_t)(in->host_rate / 100);
 	}
 	const bool performance = now[0] == PERFORMANCES;
@@ -472,10 +494,10 @@ static void take_controls(instance_t *in)
 		in->settled_at = in->machine_frames + in->rate / 5;
 	}
 	const int mode = port_step(in, PORT_MODE, 0) != 0;
-	if (mode != in->mode && !in->release_at)
+	if (mode != in->mode_port && !in->release_at)
 	{
 		/* the panel's own button, down for a twentieth of a second, unless the machine is there already */
-		in->mode = mode;
+		in->mode = in->mode_port = mode;
 		in->again = true;
 		in->several = false;
 		in->channel = -1;
@@ -510,23 +532,288 @@ static void take_controls(instance_t *in)
 		*(float *)in->control[PORT_PANIC] = 0;
 }
 
+/* ---------------------------------------------------------------- the panel's window (panel.h) */
+
+/* an event to the window; false where this block has no room for it, or it is too far behind */
+static bool tell(instance_t *in, int kind, const void *body, uint32_t size)
+{
+	const uint32_t all = 1 + size, takes = (uint32_t)sizeof(LV2_Atom_Event) + ((all + 7) & ~7u);
+	if (takes > in->notify_room || (int32_t)(in->panel_sent + all - in->panel_had) > PANEL_AHEAD)
+		return false;
+	LV2_Atom_Event *ev = (LV2_Atom_Event *)((uint8_t *)in->notify + sizeof(LV2_Atom) + ((in->notify->atom.size + 7) & ~7u));
+	ev->time.frames = 0;
+	ev->body.type = in->message;
+	ev->body.size = all;
+	uint8_t *to = (uint8_t *)(ev + 1);
+	to[0] = (uint8_t)kind;
+	if (size)
+		memcpy(to + 1, body, size);
+	in->notify->atom.size += takes;
+	in->notify_room -= takes;
+	in->panel_sent += all;
+	return true;
+}
+
+static void queue_drop(scmachine_queue_t *q)
+{
+	atomic_store(&q->tail, atomic_load(&q->head));
+}
+
+/* its events that need no machine: whether it is there, and how much it has had */
+static void panel_hear(instance_t *in)
+{
+	LV2_ATOM_SEQUENCE_FOREACH(in->events, ev)
+	{
+		const uint8_t *data = (const uint8_t *)(ev + 1);
+		if (ev->body.type != in->message || !ev->body.size)
+			continue;
+		if (data[0] == PANEL_OPEN)
+		{
+			/* what the machine sent with nobody looking says nothing to it now */
+			queue_drop(&in->mc->from_machine[0]);
+			queue_drop(&in->mc->heard[0]);
+			in->panel = true;
+			in->panel_known = false;
+			in->panel_sent = in->panel_had = 0;
+			in->panel_at = 0;
+		}
+		else if (data[0] == PANEL_CLOSE)
+			in->panel = false;
+		else if (data[0] == PANEL_HAD && ev->body.size == 1 + sizeof(uint32_t))
+			memcpy(&in->panel_had, data + 1, sizeof(uint32_t));
+		else if (data[0] == PANEL_PROGRAM && ev->body.size == 1 + sizeof(panel_program_t))
+		{
+			/* the machine is there already: the ports, which the window sets with this, are to choose nothing */
+			panel_program_t now;
+			memcpy(&now, data + 1, sizeof(now));
+			if (in->mode != now.mode)
+			{
+				in->mode = now.mode;
+				in->several = false;
+				in->channel = -1;
+			}
+			in->expected[0] = now.msb;
+			in->expected[1] = now.lsb;
+			in->expected[2] = now.program;
+			in->expecting = memcmp(in->expected, in->program, sizeof(in->expected)) != 0;
+			in->program_due = false;
+			in->again = true;
+		}
+		else if (data[0] == PANEL_POWER && ev->body.size > 1 && ev->body.size <= PANEL_PART && !atomic_load(&in->power_due))
+		{
+			const int n = (int)ev->body.size - 1;
+			snprintf(in->power, sizeof(in->power), "power %.*s", n, (const char *)data + 1);
+			atomic_store(&in->power_due, true);
+			sem_post(&in->wake);
+		}
+	}
+}
+
+/* a key at its time on the machine's clock, as scmachine_request's "timeline" has them */
+static void key_at(scmachine_t *mc, const panel_key_t *key)
+{
+	if (key->button >= SCEMU_BUTTON_COUNT || mc->timed_count == SCMACHINE_TIMED)
+		return;
+	const uint64_t at = mc->pos + (uint64_t)key->ms * mc->rate / 1000;
+	int n = mc->timed_count++;
+	for (; n > 0 && mc->timed[n - 1].at > at; n--)
+		mc->timed[n] = mc->timed[n - 1];
+	mc->timed[n] = (struct scmachine_timed){ at, (scemu_button_t)key->button, key->down != 0 };
+}
+
+/* A key now.  A click's two ends may come in one event list: let go no sooner than the firmware sees it was down. */
+static void key_now(instance_t *in, uint8_t button, bool down)
+{
+	scmachine_t *mc = in->mc;
+	const uint64_t least = mc->rate * KEY_LEAST / 1000, held = mc->pos + 1 - in->down_at[button];
+	if (down || !in->down_at[button] || held >= least)
+		scemu_button(mc->m, (scemu_button_t)button, down);
+	else
+		key_at(mc, &(panel_key_t){ (uint32_t)((least - held) * 1000 / mc->rate) + 1, button, 0 });
+	in->down_at[button] = down ? mc->pos + 1 : 0;
+}
+
+/* its keys, its dial and its MIDI, the locks held */
+static void panel_take(instance_t *in, const uint8_t *data, uint32_t size)
+{
+	scmachine_t *mc = in->mc;
+	if (data[0] == PANEL_KEY)
+		for (uint32_t at = 1; at + sizeof(panel_key_t) <= size; at += sizeof(panel_key_t))
+		{
+			panel_key_t key;
+			memcpy(&key, data + at, sizeof(key));
+			if (key.ms)
+				key_at(mc, &key);
+			else if (key.button < SCEMU_BUTTON_COUNT)
+				key_now(in, key.button, key.down != 0);
+		}
+	else if (data[0] == PANEL_CLOSE)
+	{
+		for (int n = 0; n < SCEMU_BUTTON_COUNT; n++)
+			if (in->down_at[n])
+				key_now(in, (uint8_t)n, false);
+	}
+	else if (data[0] == PANEL_DIAL && size == 1 + sizeof(int32_t))
+	{
+		int32_t steps;
+		memcpy(&steps, data + 1, sizeof(steps));
+		scemu_dial(mc->m, steps < -64 ? -64 : steps > 64 ? 64 : steps);
+	}
+	else if (data[0] == PANEL_MIDI && size > 2 && data[1] < SCMACHINE_PORTS)
+		scemu_midi_write(mc->m, data[1], data + 2, size - 2, 0);
+}
+
+/* What each mode has chosen, which the machine says to nobody when its panel chooses (asked by MIDI it answers, with a
+ * message over its display): from its System Common in the battery SRAM, which the 1.11 firmware keeps packed, seven
+ * bits each, the same place over choices by MIDI, the dial, the mode keys and the editor, by the machine's own answers. */
+static void panel_chosen(scemu_t *m, panel_status_t *now)
+{
+	static const struct { uint32_t address; int shift; } AT[2] = { { 0x80000d, 8 }, { 0x800010, 7 } };
+	if (scemu_program_id(m) != 0x110218e155d3d15cull)
+		return;
+	now->chosen = true;
+	for (int k = 0; k < 2; k++)
+	{
+		uint8_t b[4];
+		scemu_read(m, SCEMU_SPACE_PROGRAM, AT[k].address, b, sizeof(b), 8);
+		const uint32_t v = ((uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3]) >> AT[k].shift;
+		uint8_t *to = k ? now->patch : now->performance;
+		to[0] = v >> 14 & 0x7f;
+		to[1] = v >> 7 & 0x7f;
+		to[2] = v & 0x7f;
+	}
+}
+
+/* the display and the lamps where they changed, and all the MIDI there is room for; `machine` with the locks held */
+static void panel_tell(instance_t *in, bool machine)
+{
+	static const int KINDS[2] = { PANEL_SAID, PANEL_HEARD };
+	scmachine_t *mc = in->mc;
+	if (in->clock >= in->panel_at)
+	{
+		in->panel_at = in->clock + (uint64_t)(in->host_rate / 40);
+		const int phase = atomic_load(&mc->phase);
+		panel_status_t now;
+		memset(&now, 0, sizeof(now));  /* compared whole */
+		now.phase = phase == SCMACHINE_FAILED ? SCMACHINE_FAILED : atomic_load(&in->live) ? SCMACHINE_READY : SCMACHINE_LOADING;
+		now.power = (uint8_t)atomic_load(&mc->power);
+		if (machine)
+		{
+			const scemu_lcd_t *lcd = scemu_lcd(mc->m);
+			now.lamps = scemu_leds(mc->m) | mc->lamps_seen;
+			mc->lamps_seen = 0;
+			now.mode = (uint8_t)scemu_mode(mc->m);
+			now.display_on = lcd->display_on;
+			now.busy = in->busy = in->load > (in->busy ? 0.30f : 0.36f);
+			panel_chosen(mc->m, &now);
+			if ((!in->panel_known || memcmp(lcd, &in->panel_lcd, sizeof(*lcd))) && tell(in, PANEL_LCD, lcd, sizeof(*lcd)))
+				memcpy(&in->panel_lcd, lcd, sizeof(*lcd));
+		}
+		if ((!in->panel_known || memcmp(&now, &in->panel_status, sizeof(now))) && tell(in, PANEL_STATUS, &now, sizeof(now)))
+		{
+			in->panel_status = now;
+			in->panel_known = machine;
+		}
+	}
+	for (int k = 0; k < 2; k++)
+	{
+		scmachine_queue_t *q = k ? &mc->heard[0] : &mc->from_machine[0];
+		for (;;)
+		{
+			const size_t head = atomic_load(&q->head), tail = atomic_load(&q->tail);
+			const size_t n = head - tail < PANEL_PART - 1 ? head - tail : PANEL_PART - 1;
+			uint8_t part[PANEL_PART];
+			part[0] = 0;
+			for (size_t i = 0; i < n; i++)
+				part[1 + i] = q->data[(tail + i) % SCMACHINE_QUEUE];
+			if (!n || !tell(in, KINDS[k], part, (uint32_t)(1 + n)))
+				break;
+			atomic_store(&q->tail, tail + n);
+		}
+	}
+}
+
+/* the block's start: the port for the window made empty, its news taken, and the Painel control's press told */
+static void panel_begin(instance_t *in, uint32_t frames)
+{
+	in->clock += frames;
+	in->notify_room = 0;
+	if (in->notify)
+	{
+		const uint32_t room = in->notify->atom.size;
+		in->notify_room = room > sizeof(LV2_Atom_Sequence_Body) && room <= PANEL_ROOM * 4 ? room - sizeof(LV2_Atom_Sequence_Body) : 0;
+		in->notify->atom.type = in->atom_sequence;
+		in->notify->atom.size = sizeof(LV2_Atom_Sequence_Body);
+		in->notify->body.unit = 0;
+		in->notify->body.pad = 0;
+	}
+	if (in->events)
+		panel_hear(in);
+	const bool pressed = in->control[PORT_PANEL] && *in->control[PORT_PANEL] > 0.5f;
+	if (pressed && !in->panel_pressed)
+	{
+		/* the one event a closed window has: what it says it has had counts from its opening */
+		if (!in->panel)
+			in->panel_sent = in->panel_had = 0;
+		tell(in, PANEL_TOGGLE, NULL, 0);
+	}
+	in->panel_pressed = pressed;
+	if (pressed)
+		*(float *)in->control[PORT_PANEL] = 0;
+}
+
+static void render_block(instance_t *in, uint32_t frames);
+
 static void run(LV2_Handle handle, uint32_t frames)
 {
 	instance_t *in = handle;
+	panel_begin(in, frames);
+	if (!in->panel || !frames)
+	{
+		render_block(in, frames);
+		return;
+	}
+	struct timespec from, to;
+	clock_gettime(CLOCK_MONOTONIC, &from);
+	render_block(in, frames);
+	clock_gettime(CLOCK_MONOTONIC, &to);
+	const double took = (double)(to.tv_sec - from.tv_sec) + (double)(to.tv_nsec - from.tv_nsec) / 1e9, has = frames / in->host_rate;
+	const float part = (float)(has < 0.5 ? has * 2 : 1);   /* over half a second or so */
+	in->load += ((float)(took / has) - in->load) * part;
+}
+
+static void render_block(instance_t *in, uint32_t frames)
+{
 	if (!in->left || !in->right)
 		return;
-	if (!atomic_load(&in->live) || pthread_mutex_trylock(&in->lock) != 0)
+	if (atomic_load(&in->mc->power) != SCMACHINE_ON)
+		in->was_off = true;
+	if (!atomic_load(&in->live) || atomic_load(&in->mc->power) != SCMACHINE_ON || pthread_mutex_trylock(&in->lock) != 0)
 		goto silent;
 	if (!in->rs || pthread_mutex_trylock(&in->mc->lock) != 0)
 	{
 		pthread_mutex_unlock(&in->lock);
 		goto silent;
 	}
+	if (in->was_off)
+	{
+		in->was_off = false;
+		in->mode = in->mode_port = in->analog = -1;
+		in->release_at = in->settled_at = 0;
+		memset(in->down_at, 0, sizeof(in->down_at));
+	}
 	take_controls(in);
 	if (in->events)
+	{
 		LV2_ATOM_SEQUENCE_FOREACH(in->events, ev)
+		{
+			const uint8_t *bytes = (const uint8_t *)(ev + 1);
 			if (ev->body.type == in->midi_event && ev->body.size)
-				to_machine(in, (const uint8_t *)(ev + 1), ev->body.size, (uint32_t)ev->time.frames);
+				to_machine(in, bytes, ev->body.size, (uint32_t)ev->time.frames);
+			else if (ev->body.type == in->message && ev->body.size)
+				panel_take(in, bytes, ev->body.size);
+		}
+	}
 	const uint64_t ends = in->host_frames + frames, host = (uint64_t)(in->host_rate + 0.5);
 	in->due = (size_t)(ends * in->rate / host - in->host_frames * in->rate / host);
 	for (uint32_t done = 0; done < frames; )
@@ -541,6 +828,8 @@ static void run(LV2_Handle handle, uint32_t frames)
 		done += part;
 	}
 	in->host_frames = ends;
+	if (in->panel)
+		panel_tell(in, true);
 	if (atomic_load_explicit(&in->copy, memory_order_acquire) == COPY_WANTED)
 	{
 		scemu_nvram_get(in->mc->m, in->sram, in->sram_size);
@@ -550,6 +839,8 @@ static void run(LV2_Handle handle, uint32_t frames)
 	pthread_mutex_unlock(&in->lock);
 	return;
 silent:
+	if (in->panel)
+		panel_tell(in, false);
 	memset(in->left, 0, frames * sizeof(float));
 	memset(in->right, 0, frames * sizeof(float));
 }
@@ -599,6 +890,8 @@ static LV2_Handle instantiate(const LV2_Descriptor *descriptor, double rate, con
 	in->volume = -1;
 	in->midi_event = map->map(map->handle, LV2_MIDI__MidiEvent);
 	in->atom_chunk = map->map(map->handle, LV2_ATOM__Chunk);
+	in->atom_sequence = map->map(map->handle, LV2_ATOM__Sequence);
+	in->message = map->map(map->handle, XV_PANEL_MESSAGE);
 	in->state_key = map->map(map->handle, PLUGIN_URI "-state");
 	const char *dir = getenv("ROLAND_XV_DIR");
 	snprintf(in->dir, sizeof(in->dir), "%s", dir && *dir ? dir : SCEMU_LV2_DATA_DIR);
@@ -626,6 +919,8 @@ static void connect_port(LV2_Handle handle, uint32_t port, void *data)
 		in->left = data;
 	else if (port == PORT_RIGHT)
 		in->right = data;
+	else if (port == PORT_NOTIFY)
+		in->notify = data;
 	else if (port < PORT_COUNT)
 		in->control[port] = data;
 }

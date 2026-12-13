@@ -304,6 +304,21 @@ void scemu_glass_blank(const char *model, int pitch, bool clear, uint8_t *rgba, 
 	free(c.lit);
 }
 
+bool scemu_glass_lcd(const scemu_lcd_t *lcd, const char *model, bool blink, int pitch, bool clear, uint8_t *rgba, int *width,
+                     int *height)
+{
+	const glass_def_t *g = glass_of(model);
+	canvas_t c;
+	if (!g || g->kind != GLASS_CHARACTER || !canvas_open(&c, g, pitch = pitch_for(g, pitch)))
+		return false;
+	draw_character(&c, g, pitch, lcd, blink);
+	paint(&c, g, clear, true, rgba);
+	*width = c.w;
+	*height = c.h;
+	free(c.lit);
+	return true;
+}
+
 bool scemu_glass_state(scemu_t *m, const char *model, bool *display_on, bool *marks)
 {
 	const glass_def_t *g = glass_of(model);

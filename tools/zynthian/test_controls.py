@@ -19,9 +19,9 @@ import numpy as np
 URI = b'https://github.com/anderbotsiq/roland-emu#xv3080'
 RATE, BLOCK = 48000, 256
 NAMES = ('events', 'l', 'r', 'modo', 'analog', 'volume_master', 'volume', 'pan', 'reverb', 'chorus', 'cutoff', 'resonance',
-         'attack', 'release', 'modulation', 'portamento', 'portamento_time', 'bend_range', 'panic', 'bank_msb', 'bank_lsb', 'program')
+         'attack', 'release', 'modulation', 'portamento', 'portamento_time', 'bend_range', 'panic', 'bank_msb', 'bank_lsb', 'program', 'painel')
 NEUTRAL = dict(modo=0, analog=1, volume_master=64, volume=100, pan=0, reverb=127, chorus=127, cutoff=0, resonance=0, attack=0,
-               release=0, modulation=0, portamento=0, portamento_time=20, bend_range=2, panic=0, bank_msb=0, bank_lsb=0, program=-1)
+               release=0, modulation=0, portamento=0, portamento_time=20, bend_range=2, panic=0, bank_msb=0, bank_lsb=0, program=-1, painel=0)
 
 
 class Descriptor(C.Structure):

@@ -573,7 +573,7 @@ elseif(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host)
 	endif()
 endif()
 
-# roland-xv3080.lv2, the Zynthian's: the machine alone, without the editor
+# roland-xv3080.lv2, the Zynthian's: the machine, and the editor in a library of its own, loaded where a host shows windows
 if(SCEMU_BUILD_LV2 AND TARGET scemu_host)
 	if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
 		message(FATAL_ERROR "SCEMU_BUILD_LV2: Linux only")
@@ -590,6 +590,19 @@ if(SCEMU_BUILD_LV2 AND TARGET scemu_host)
 	target_link_libraries(scemu_lv2 PRIVATE scemu_host)
 	target_compile_options(scemu_lv2 PRIVATE -Wall -Wextra -Wno-unused-parameter)
 	target_link_options(scemu_lv2 PRIVATE -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL -Wl,--no-undefined)
+	if(NOT TARGET editor_window)
+		message(FATAL_ERROR "SCEMU_BUILD_LV2: the panel's window needs OpenGL and X11 (libgl-dev, libx11-dev, libxcursor-dev)")
+	endif()
+	# damage.cpp stands between the window library and its renderer, by the linker, in this library alone
+	add_library(scemu_lv2_ui MODULE src/plugin/lv2/ui.c src/plugin/lv2/damage.cpp src/plugin/lv2/profile.c)
+	set_target_properties(scemu_lv2_ui PROPERTIES OUTPUT_NAME roland-xv3080-ui PREFIX "" SUFFIX ".so"
+		LIBRARY_OUTPUT_DIRECTORY ${LV2_BUNDLE} C_VISIBILITY_PRESET hidden)
+	target_include_directories(scemu_lv2_ui PRIVATE ${LV2_INCLUDE_DIR} thirdparty/quickdom/src)
+	target_compile_features(scemu_lv2_ui PRIVATE cxx_std_20)
+	target_link_libraries(scemu_lv2_ui PRIVATE editor_window scemu_host X11)
+	target_compile_options(scemu_lv2_ui PRIVATE -Wall -Wextra -Wno-unused-parameter)
+	target_link_options(scemu_lv2_ui PRIVATE -Wl,--wrap=qdom_gl_create,--wrap=qdom_gl_destroy,--wrap=qdom_gl_draw,--wrap=glDisable,--wrap=glXSwapBuffers,--wrap=XNextEvent -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL -Wl,--no-undefined)
+	add_dependencies(scemu_lv2 scemu_lv2_ui)
 	foreach(f manifest.ttl roland-xv3080.ttl)
 		configure_file(src/plugin/lv2/${f} ${LV2_BUNDLE}/${f} COPYONLY)
 	endforeach()

@@ -29,7 +29,7 @@ sources() { { git ls-files -s -- src thirdparty CMakeLists.txt cmake tools/zynth
 
 # one line for all that the list of patches is made of: the ROMs, the boards (config.ini) and what reads them
 names_of() {
-	{ find "$DATA" -type f ! -name "nvram.bin*" -printf '%P %s %T@\n' | sort; cat "$DATA/config.ini" 2>/dev/null || true
+	{ find "$DATA" -type f ! -name "nvram.bin*" ! -name "painel.conf*" -printf '%P %s %T@\n' | sort; cat "$DATA/config.ini" 2>/dev/null || true
 	  cat tools/zynthian/xv_names.c src/plugin/lv2/profile.c zynthian/gen_presets.py; } | sha1sum | cut -d' ' -f1
 }
 
