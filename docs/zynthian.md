@@ -370,7 +370,8 @@ altura das notas, antes e depois.  Todos agem.  Alguns números, em Patch:
 | interface reiniciada | volta o timbre, com o Cutoff salvo |
 | 58 s de 16 partes, duas vezes | 2 e 1 xruns; 37% de um núcleo e 35% de outro |
 
-Falta o MIDI Learn com um knob de verdade, do teclado do Anderson.
+O Anderson fez depois o MIDI Learn do Cutoff com um knob do teclado dele, e o valor acompanhou.  Pela tela: segurar o dedo
+no quadro do controle por 1 segundo, tocar em *Chain learn ...* e girar o knob.  Para guardar a ligação, salvar um snapshot.
 
 ### Repetir
 
