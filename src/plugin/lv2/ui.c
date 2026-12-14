@@ -168,6 +168,7 @@ static void set_port(ui_t *u, int port, float value)
  * and goes to the sound chosen. */
 
 #define PLAYED_WITHIN 3000         /* milliseconds: a change this near to a key, the dial or the editor's MIDI is theirs */
+#define NO_BANK 127                /* the bank of an empty place among the favourites: nothing is chosen there */
 #define HOST_WITHIN 1500           /* but not while the host is choosing */
 
 static void choice_hear(ui_t *u)
@@ -177,6 +178,8 @@ static void choice_hear(ui_t *u)
 	if (!s->chosen || (!performance && s->mode != SCEMU_MODE_PATCH && s->mode != SCEMU_MODE_RHYTHM))
 		return;                        /* GM and GS have no choice of their own to tell */
 	const uint8_t *from = performance ? s->performance : s->patch;
+	if (from[0] == NO_BANK)
+		return;
 	const panel_program_t now = { performance, from[0], from[1], from[2] };
 	const bool first = u->chosen.mode < 0;
 	if (!memcmp(&now, &u->chosen, sizeof(now)))

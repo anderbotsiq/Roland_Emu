@@ -516,6 +516,8 @@ zynthian`, ou desligar e ligar o aparelho.
 - O nome do timbre no título da tela do Zynthian é o do último preset escolhido nela: não muda quando a escolha é feita
   no painel.  Os controles da página *Banco e programa* mudam.
 - Em GM e GS a escolha não é informada ao Zynthian.
+- Clicar no VALUE, em vez de girar, abre a lista de favoritos da máquina (*FAVORITE Select*), como no aparelho de verdade.
+  EXIT volta.  Numa posição vazia da lista nada é escolhido, e o Zynthian fica com o último patch.
 - Depois de desligar e religar a XV pelo botão POWER, o editor mostra os valores de antes até o READ, como no Mac.
 - As janelas de abrir e salvar arquivos do editor não foram testadas no VNC.
 - Um firmware que não seja o 1.11 toca, mas não informa a escolha do painel.
