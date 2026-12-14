@@ -1,0 +1,89 @@
+# Guia de uso: Roland XV-3080 no Zynthian
+
+Para quem vai tocar.  As medições e os detalhes técnicos estão em [zynthian.md](zynthian.md).
+
+Feito e testado num Zynthian Oram (`oram-2601.1`) com Raspberry Pi 5, só com a tela de toque.  Precisa das suas ROMs do
+XV-3080: nenhuma vem no projeto.
+
+## Tocar
+
+1. Na tela do Zynthian, crie uma chain de instrumento: **Add Instrument Chain > Synth > Roland XV-3080**.
+2. Escolha o canal MIDI do seu teclado.
+3. Escolha o banco (*Patch PR-A*, *Patch USER*, *Performance*...) e o timbre.
+
+O instrumento leva uns 5 segundos para ficar pronto.  Se estava aberto quando o aparelho foi desligado pelo menu, volta
+sozinho ao ligar.  Para mantê-lo, **salve um snapshot** (ZS3/SHOT).
+
+## Os controles na tela
+
+As páginas são *Principal*, *Timbre*, *Expressão*, *Sistema* e *Banco e programa*.
+
+- **O nome da página tem de estar em vermelho.**  Em cinza, o Zynthian ignora os toques nos controles.  **SEL/YES** troca
+  de um para o outro.
+- **MIDI Learn**: segure o dedo no quadro do controle por 1 segundo, toque em *Chain learn ...* e gire o botão do seu
+  teclado.  Para guardar a ligação, salve um snapshot.
+- **Panic**, em *Sistema*, cala as notas presas.
+
+## Trocar de som ao vivo
+
+| jeito | o som para? |
+|---|---|
+| ZS3 (cenas dentro do mesmo snapshot), ou outro timbre da lista | não, ou no máximo 0,15 s |
+| outro snapshot | sim, uns 5 segundos |
+
+Ao vivo, prefira ZS3.  Trocas de timbre muito seguidas podem dar um estalo curto.
+
+## O painel completo, no navegador
+
+**Abra o painel para editar, feche para tocar.**
+
+1. No Zynthian, página **Sistema** (em vermelho), toque rápido em **Painel VNC**.
+2. No PC ou no celular, abra `http://zynthian.local:6081/vnc.html`, **Connect**, com a senha do webconf.
+3. O mesmo botão fecha o painel.
+
+No VALUE, gire a rodinha do mouse.  Clicar nele abre a lista de favoritos; **EXIT** volta.
+
+**O que fica guardado:**
+
+| o que você mudou | onde fica |
+|---|---|
+| o timbre escolhido, o volume e os controles da tela | no snapshot |
+| um patch editado no painel | só até trocar de timbre; use **WRITE** para gravar num patch USER |
+| os patches USER e os ajustes do aparelho | na memória da XV, que é uma só para todos os snapshots |
+
+## Instalar e atualizar
+
+Com o projeto em `/root/roland-xv` e as ROMs em `/zynthian/zynthian-my-data/files/roland-xv/xv3080/`, num terminal do
+Zynthian:
+
+```
+/root/roland-xv/zynthian/install.sh
+```
+
+Leva uns 8 minutos quando há novidade e reinicia a interface no fim.  Sem novidade, não muda nada.  Antes de trocar
+qualquer coisa, guarda a versão anterior em `/root/backup-roland-xv`.
+
+**Atualização do Zynthian** (*Admin > Update Software*): pelo que foi lido e simulado, não mexe no XV-3080.  Se depois dela
+ele não aparecer ou não abrir, rode o `install.sh` de novo.
+
+Depois de gravar patches USER, para os nomes novos entrarem na lista do Zynthian:
+
+```
+/root/roland-xv/zynthian/install.sh --presets
+```
+
+Para desinstalar, deixando as ROMs e a memória da XV:
+
+```
+/root/roland-xv/zynthian/install.sh --remove
+```
+
+## Se algo não funcionar
+
+| o que acontece | o que fazer |
+|---|---|
+| o instrumento abre e fica mudo | espere uns 5 segundos; veja o volume e o canal MIDI; confira se as ROMs estão na pasta |
+| o toque num controle não faz nada | a página está em cinza: toque em **SEL/YES** |
+| o painel não aparece no navegador | toque de novo em **Painel VNC**, com a página em vermelho; veja no webconf se **Enable VNC** está ligado |
+| o Zynthian para de ligar instrumentos novos, ou a tela fica preta ao reiniciar a interface | desligue e ligue o aparelho; já aconteceu depois da queda de um teclado Bluetooth |
+| o XV-3080 sumiu da lista | no webconf, *Software > Engines*, veja se ele está ligado; se não estiver lá, rode o `install.sh` de novo |

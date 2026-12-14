@@ -76,6 +76,15 @@ publishes a zip with an installer. Download, installation, ROMs, JIT and known i
 [docs/macos.md](docs/macos.md). The macOS changes sit behind `APPLE` / `__APPLE__`; the submodule changes are patches
 in `patches/`, applied by `scripts/bootstrap-macos.sh`.
 
+## Zynthian
+
+The `zynthian` branch builds the XV-3080, and only it, as an LV2 plugin for a [Zynthian](https://zynthian.org) on a
+Raspberry Pi 5: its patches in the Zynthian's preset browser, pages of controls for the touch screen and MIDI learn, and
+the full front panel and editor in a browser, through the Zynthian's own VNC. It runs on two cores, about 40% of each
+with 16 parts and 127 voices. It is compiled on the device by `zynthian/install.sh`, and is an option of the build
+(`SCEMU_BUILD_LV2`), off everywhere else. In Portuguese: [how to use it](docs/zynthian-guia.md), and
+[how it is made and measured](docs/zynthian.md).
+
 ## Credits
 
 Created by superctr 2026.

@@ -1,6 +1,7 @@
 # Roland XV-3080 no Zynthian
 
-Trabalho em andamento: o emulador do XV-3080 como plugin LV2 no Zynthian (Raspberry Pi, Linux arm64).  O código é
+O emulador do XV-3080 como plugin LV2 no Zynthian (Raspberry Pi, Linux arm64): medições e detalhes técnicos.  **Para usar,
+leia o [guia de uso](zynthian-guia.md).**  O código é
 escrito no Windows, vai pelo GitHub e é compilado no próprio Zynthian.
 
 **Escopo**: no Zynthian, só o XV-3080, num único bundle, `roland-xv3080.lv2`.  Nada dos outros modelos do projeto é
@@ -55,7 +56,7 @@ do banco é cortado na tela.
 isso a nvram (patches USER e ajustes do aparelho) tem que ser gravada pelo próprio plugin em arquivo.
 
 **Atualização**: o script de atualização do Zynthian não apaga bundles de terceiros das pastas acima; só mexe em
-alguns nomes conhecidos.  Falta confirmar com uma atualização de verdade (Fase 6).
+alguns nomes conhecidos (Fase 6).
 
 **VNC**: os dois servidores do aparelho estão ativos (Fase 5).
 
@@ -440,7 +441,8 @@ O plugin sempre começa com a janela fechada.  Com o VNC desligado o botão não
 - **Mouse**: clicar nos botões; no VALUE, a rodinha ou arrastar.  **Teclado**: os atalhos de
   [keybindings.md](keybindings.md), depois de clicar na janela.
 - **O que se escolhe no painel chega ao Zynthian**: Modo, Program, Bank MSB e LSB e Volume master acompanham
-  (que um snapshot ou ZS3 guarde a escolha feita no painel ainda não foi testado).  O contrário também: um timbre escolhido na tela aparece no painel.
+  e voltam com o snapshot e depois de reiniciar (Fase 4).  O contrário também: um timbre escolhido na tela aparece no
+  painel.
 - **Uma edição de parâmetro** (o Level do patch, por exemplo) muda a máquina na hora, mas fica nela, como numa XV de
   verdade: para não perder, WRITE grava num patch USER.  O snapshot não guarda edições.
 
@@ -533,3 +535,63 @@ zynthian`, ou desligar e ligar o aparelho.
 - As janelas de abrir e salvar arquivos do editor não foram testadas no VNC.
 - Um firmware que não seja o 1.11 toca, mas não informa a escolha do painel.
 
+## Fase 6: os testes finais (feitos em 2026-12-14)
+
+### Estresse
+
+O XV-3080 aberto pelo próprio Zynthian, em Performance, com 16 partes e umas 127 vozes o tempo todo (`heavy0.mid`, de 10
+minutos, repetida).  O som do plugin foi gravado e conferido do começo ao fim.
+
+| teste | xruns durante a música | processador (dois núcleos) | temperatura máxima |
+|---|---|---|---|
+| 30 min, janela fechada, commit `56cd775` | 1, de 0,15 ms, aos 3min42s | 39% e 37% | 63 °C |
+| 10 min, janela aberta e parada, vista no navegador, `56cd775` | 0 | 40% e 37%; a janela, 0,2% | 63 °C |
+| 10 min, janela fechada, recém-ligado, com a correção (`87b2927`) | 0 | 40% e 37% | 66 °C |
+
+- O relógio ficou em 2,4 GHz, sem throttling em nenhum dos três.
+- Nos de janela fechada houve também 1 xrun nos primeiros 3 s de cada começo de música: é o das 16 partes de uma vez (Fase
+  1) ou o do tocador de teste entrando e saindo do JACK.
+- O xrun dos 3min42s era do plugin e foi corrigido: "Um atraso alguns minutos depois de carregar", na Fase 1.  Os 30 minutos
+  inteiros não foram repetidos com a correção.
+- **Memória**: de 209 a 221 MB em 30 minutos, com só 0,5 MB nos últimos 15.  Com a janela aberta, uns 425 MB.
+- Não medido: duas instâncias com carga pesada, e a janela sendo usada durante uma música inteira.
+
+### Ligar
+
+Reiniciado pelo comando do próprio Zynthian, três vezes com o XV-3080 aberto; tempos desde o início do kernel:
+
+| momento | segundos |
+|---|---|
+| a interface começa | 6,2 a 6,4 |
+| o Zynthian abre o instrumento | 17,0 a 17,4 |
+| o XV-3080 está carregado | 18,6 a 19,2 |
+| pronto para tocar, depois do aquecimento de 3,2 s | uns 22 |
+
+Com um FluidSynth no lugar dele, o Zynthian abre o instrumento aos 17,3 s: o plugin não atrasa a partida.  O aquecimento foi
+medido numa instância à parte.  Do comando de reiniciar até tocar são uns 35 s.  O tempo entre ligar na tomada e o início do
+kernel não foi medido.  O instrumento volta sozinho, sem xrun na partida.
+
+### A atualização do Zynthian
+
+**Lida e simulada, não executada.**  Este aparelho já está na última versão estável, `oram-2601.1`, com as receitas em dia
+(`20260127.1`).  O que o `update_zynthian.sh` faria nele hoje:
+
+| parte | efeito |
+|---|---|
+| código do Zynthian (ui, sys, webconf, data, zyncoder) | nenhum: congelado na versão; desfaz edições locais, e não há nenhuma |
+| pacotes Debian | nenhum a instalar ou remover |
+| `zyncoder` e `zynlibs` | compilados de novo, iguais |
+| arquivos de sistema e de boot | reescritos com o mesmo conteúdo |
+| área de trabalho do VNC (xfce) | volta ao padrão do Zynthian em dois arquivos |
+| catálogo de plugins | entram 19 do Carla, desligados, e o "MIDI Channel Filter" passa a ser o do Carla, de mesmo nome |
+| interface e webconf | reiniciados |
+| **XV-3080** | bundle, presets, ROMs e `nvram.bin` ficam; no catálogo continua registrado e ligado |
+
+O passo do catálogo foi rodado de verdade numa cópia da configuração.  Uma versão nova do Zynthian pode mudar mais: depois
+dela, conferir se o XV-3080 abre e, se preciso, rodar o `install.sh`.
+
+### O macOS
+
+O workflow do GitHub Actions passou inteiro no branch `zynthian`, em `56cd775` e em `87b2927`: compilação Universal,
+`clap-validator`, `auval` dos três plugins, `pluginval` e a janela no programa de teste.  Ele não tem ROMs, então não confere
+o som.
