@@ -315,6 +315,11 @@ lista à força, para quando os patches USER mudarem de nome.
 - As Performances não estavam no pedido.  Entraram porque, sem elas, o controle Modo levaria sempre à mesma.
 - Cada preset ajusta Modo, Bank MSB, Bank LSB e Program.  O plugin espera os quatro assentarem 10 ms, manda uma seleção só
   e devolve os controles que estavam fora do neutro, porque em Patch a máquina os zera a cada troca.
+- O Zynthian traz um instrumento de volta pelo preset e, logo depois, pelo valor de cada controle.  Quando o patch tinha
+  sido escolhido no painel ou no Program, os dois discordam, e vale o segundo.  O `jalv` aplicava os dois fora de ordem e
+  voltava o patch do preset, com o Program mostrando o outro.  Por isso o plugin não se declara `state:threadSafeRestore`,
+  e o `jalv` aplica o preset na hora.  Em 400 trocas de preset sem notas soando, nenhum bloco a mais foi pulado (5 xruns,
+  contra 4 com a declaração).
 - O nome do timbre aparece no mixer e no título da chain.  Numa troca por ZS3 com a tela de controle aberta, os valores
   mudam na hora, mas o título só se atualiza ao sair e voltar: é da interface do Zynthian.
 

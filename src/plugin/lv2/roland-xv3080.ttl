@@ -57,7 +57,9 @@ xv:banco
 	lv2:minorVersion 0 ;
 	lv2:microVersion 4 ;
 	lv2:requiredFeature urid:map ;
-	lv2:optionalFeature lv2:hardRTCapable , state:threadSafeRestore ;
+	# not state:threadSafeRestore, though it is: jalv then queues a preset's values and puts them over the controls' own
+	# that come right after it, as the Zynthian sends them when it brings an instrument back
+	lv2:optionalFeature lv2:hardRTCapable ;
 	lv2:extensionData state:interface ;
 	ui:ui <https://github.com/anderbotsiq/roland-emu#xv3080-painel> ;
 	lv2:port [
