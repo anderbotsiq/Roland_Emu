@@ -209,6 +209,12 @@ idêntico bit a bit, em 13 casos comparados.
 | no plugin, 32 trocas com uma nota presa | 153 xruns | 0 |
 | no `scemu-bench`, 60 trocas com notas (`changes.mid`) | | 6 blocos atrasados de 11 250, o pior de 5,2 ms |
 
+**Um atraso alguns minutos depois de carregar** (achado no teste de 30 minutos, resolvido).  O tradutor do SH-2 guarda os
+blocos traduzidos numa tabela que dobra quando enche.  A última vez, aos 32 768 blocos, levava de 2,7 a 3 ms dentro de um
+bloco de áudio de 2,67 ms: um xrun por carga, depois de 1 a 4 minutos de música.  Agora a máquina em dois núcleos
+(`xv3080_set_parallel`, que só o plugin do Zynthian usa) reserva 65 536 lugares ao carregar, ainda muda
+(`sh2_jit_reserve`).  As músicas de teste usam uns 35 000.  O som é idêntico bit a bit.
+
 **A primeira nota depois de carregar.**  O código do SH-2 é traduzido na primeira vez em que roda, e o primeiro acorde
 pesado atrasava uns 11 blocos.  `src/host/warm.c` toca a máquina em silêncio logo depois da carga (2,5 s a mais em
 cada modo); com isso sobram de 1 a 3, e só com 16 partes de uma vez.

@@ -2571,6 +2571,13 @@ void sh2_jit_detach(sh2_t *cpu)
 	cpu->jit_enabled = false;
 }
 
+void sh2_jit_reserve(sh2_t *cpu, size_t blocks)
+{
+	struct sh2_jit *j = cpu->jit;
+	while (j && j->table_size < blocks * 2 && grow(j))
+		;
+}
+
 size_t sh2_jit_code_size(const sh2_t *cpu)
 {
 	return cpu->jit ? cpu->jit->code_size : 0;
@@ -2604,6 +2611,7 @@ void sh2_jit_detach(sh2_t *cpu) { (void)cpu; }
 void sh2_jit_flush(sh2_t *cpu) { (void)cpu; }
 void sh2_jit_written(sh2_t *cpu, uint32_t address, uint32_t size) { (void)cpu; (void)address; (void)size; }
 void sh2_jit_remap(sh2_t *cpu) { (void)cpu; }
+void sh2_jit_reserve(sh2_t *cpu, size_t blocks) { (void)cpu; (void)blocks; }
 size_t sh2_jit_code_size(const sh2_t *cpu) { (void)cpu; return 0; }
 size_t sh2_jit_block_count(const sh2_t *cpu) { (void)cpu; return 0; }
 void sh2_jit_stats(const sh2_t *cpu, uint64_t out[4]) { (void)cpu; out[0] = out[1] = out[2] = out[3] = 0; }

@@ -314,6 +314,8 @@ void sh2_jit_flush(sh2_t *cpu);
 /* the board has written size bytes at address behind the core's back */
 void sh2_jit_written(sh2_t *cpu, uint32_t address, uint32_t size);
 void sh2_jit_remap(sh2_t *cpu);
+/* room for this many blocks at once, for a machine in real time: the table doubling as it plays takes a few ms */
+void sh2_jit_reserve(sh2_t *cpu, size_t blocks);
 size_t sh2_jit_code_size(const sh2_t *cpu);
 size_t sh2_jit_block_count(const sh2_t *cpu);
 /* blocks run, instructions handed to the interpreter, interrupts taken, peripheral flushes */

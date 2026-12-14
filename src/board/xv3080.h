@@ -34,6 +34,7 @@
 #define XV3080_SRAM_SIZE 0x40000
 #define XV3080_OUTPUTS 3
 #define XV3080_MIDI_PORTS 1
+#define XV3080_JIT_BLOCKS 65536              /* translated blocks with room from the start, in real time (xv3080_set_parallel) */
 #define XV3080_SETTLE_SECONDS 4u
 
 #define XV3080_SRJV80_BASE 0x2000000u

@@ -663,6 +663,8 @@ bool xv3080_set_parallel(xv3080_t *b, bool on)
 		relay_close(b->relay);
 		b->relay = NULL;
 	}
+	if (on && b->relay)
+		sh2_jit_reserve(&b->cpu, XV3080_JIT_BLOCKS);
 	/* the machine in real time: a new effect program must not cost it a block */
 	xp_set_parts(&b->master, on && b->relay);
 	xp_set_parts(&b->slave, on && b->relay);
