@@ -417,6 +417,10 @@ coisa estiver tocando.  Aberta e parada, ela não atrasa o áudio.
 2. Na tela do Zynthian, a chain do XV-3080, página **Sistema**, botão **Painel VNC**.
 3. No navegador do PC ou do celular: `http://zynthian.local:6081/vnc.html`, *Connect*, com a senha do webconf.
 
+**O nome da página tem de estar em vermelho.**  Em cinza, o Zynthian está só escolhendo a página e ignora todo toque nos
+controles, sem avisar.  O botão **SEL/YES** alterna entre os dois estados.  Vale para qualquer instrumento e qualquer
+controle, inclusive o Panic.
+
 Um toque curto basta (segurar mais de 0,3 s abre as opções do controle, do próprio Zynthian), e a janela leva uns 2 s para
 aparecer.  O mesmo botão fecha, mas não nos primeiros 4 s, para um segundo toque apressado não a fechar; o X da janela
 também fecha.  Fechar não para nem muda o som; abrir de novo mostra o estado do momento.
