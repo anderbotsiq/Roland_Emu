@@ -603,7 +603,7 @@ Uma versão nova do Zynthian pode mudar mais: depois dela, conferir se o XV-3080
 
 ### O macOS
 
-O workflow do GitHub Actions passou inteiro no branch `zynthian`, em `56cd775`, `87b2927` e `9dfb83a`: compilação Universal,
+O workflow do GitHub Actions passou inteiro no branch `zynthian`, em `56cd775`, `87b2927`, `9dfb83a` e `2b23155` (com as placas SRX): compilação Universal,
 `clap-validator`, `auval` dos três plugins, `pluginval` e a janela no programa de teste.  Ele não tem ROMs, então não confere
 o som.
 
