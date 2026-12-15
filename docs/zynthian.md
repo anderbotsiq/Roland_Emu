@@ -573,8 +573,9 @@ kernel não foi medido.  O instrumento volta sozinho, sem xrun na partida.
 
 ### A atualização do Zynthian
 
-**Lida e simulada, não executada.**  Este aparelho já está na última versão estável, `oram-2601.1`, com as receitas em dia
-(`20260127.1`).  O que o `update_zynthian.sh` faria nele hoje:
+**Executada em 2026-12-15**, depois de lida e simulada, com o mesmo script do menu *Admin > Update Software*.  Este aparelho já
+estava na última versão estável, `oram-2601.1`, com as receitas em dia (`20260127.1`).  Tudo foi comparado com um backup
+feito antes (`/root/backup-roland-xv/2026-12-14/antes-da-atualizacao`), e o resultado foi o previsto:
 
 | parte | efeito |
 |---|---|
@@ -587,11 +588,21 @@ kernel não foi medido.  O instrumento volta sozinho, sem xrun na partida.
 | interface e webconf | reiniciados |
 | **XV-3080** | bundle, presets, ROMs e `nvram.bin` ficam; no catálogo continua registrado e ligado |
 
-O passo do catálogo foi rodado de verdade numa cópia da configuração.  Uma versão nova do Zynthian pode mudar mais: depois
-dela, conferir se o XV-3080 abre e, se preciso, rodar o `install.sh`.
+Levou 2 minutos, sem erro.  Depois dela:
+
+| conferido | resultado |
+|---|---|
+| `/etc`, boot, pacotes, código do Zynthian | iguais ao backup |
+| catálogo | 1110 → 1129 entradas, as mesmas 266 ligadas; a do XV-3080 igual |
+| bundle, presets, ROMs, `nvram.bin`, snapshots | iguais ao backup |
+| `install.sh` | "Já instalado e em dia: nada a fazer" |
+| XV-3080 aberto pelo Zynthian, 60 s de 16 partes | toca, com o mesmo uso de processador; 2 xruns só no primeiro acorde |
+| o estado do usuário (FluidSynth) | volta como estava |
+
+Uma versão nova do Zynthian pode mudar mais: depois dela, conferir se o XV-3080 abre e, se preciso, rodar o `install.sh`.
 
 ### O macOS
 
-O workflow do GitHub Actions passou inteiro no branch `zynthian`, em `56cd775` e em `87b2927`: compilação Universal,
+O workflow do GitHub Actions passou inteiro no branch `zynthian`, em `56cd775`, `87b2927` e `9dfb83a`: compilação Universal,
 `clap-validator`, `auval` dos três plugins, `pluginval` e a janela no programa de teste.  Ele não tem ROMs, então não confere
 o som.

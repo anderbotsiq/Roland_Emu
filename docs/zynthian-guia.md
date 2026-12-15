@@ -63,7 +63,7 @@ Zynthian:
 Leva uns 8 minutos quando há novidade e reinicia a interface no fim.  Sem novidade, não muda nada.  Antes de trocar
 qualquer coisa, guarda a versão anterior em `/root/backup-roland-xv`.
 
-**Atualização do Zynthian** (*Admin > Update Software*): pelo que foi lido e simulado, não mexe no XV-3080.  Se depois dela
+**Atualização do Zynthian** (*Admin > Update Software*): testada em 2026-12-15, não mexe no XV-3080.  Se depois dela
 ele não aparecer ou não abrir, rode o `install.sh` de novo.
 
 Depois de gravar patches USER, para os nomes novos entrarem na lista do Zynthian:
