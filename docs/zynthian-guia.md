@@ -16,7 +16,7 @@ sozinho ao ligar.  Para mantê-lo, **salve um snapshot** (ZS3/SHOT).
 
 ## Os controles na tela
 
-As páginas são *Principal*, *Timbre*, *Expressão*, *Sistema* e *Banco e programa*.
+As páginas são *Principal*, *Timbre*, *Expressão*, *Sistema*, *Expansões* e *Banco e programa*.
 
 - **O nome da página tem de estar em vermelho.**  Em cinza, o Zynthian ignora os toques nos controles.  **SEL/YES** troca
   de um para o outro.
@@ -32,6 +32,25 @@ As páginas são *Principal*, *Timbre*, *Expressão*, *Sistema* e *Banco e progr
 | outro snapshot | sim, uns 5 segundos |
 
 Ao vivo, prefira ZS3.  Trocas de timbre muito seguidas podem dar um estalo curto.
+
+## As placas SRX (expansões)
+
+Como no XV-3080 de verdade, são dois slots, **E** e **F**: duas placas tocam de cada vez.
+
+1. Ponha os arquivos das placas em `/zynthian/zynthian-my-data/files/roland-xv/xv3080/srx/` e rode o
+   `install.sh` (veja abaixo), para os timbres delas entrarem na lista.
+2. Na página **Expansões**, gire o controle **Slot E** ou **Slot F** até o nome da placa.  *Vazio* deixa o slot sem placa.
+3. Ou escolha direto um timbre de qualquer placa na lista de bancos (*SRX-08 Platinum Trax*...): se ela não estiver num
+   slot, entra sozinha, no slot vazio ou no lugar da que foi trocada há mais tempo.
+
+**Trocar de placa deixa o XV-3080 mudo por uns 3 a 5 segundos.**  Os outros instrumentos continuam tocando.  Depois ele volta
+no mesmo timbre.
+
+Para tocar ao vivo, faça **um snapshot para cada par de placas**.  Dentro dele, use ZS3 só com timbres das duas placas que
+estão nos slots: aí a troca é na hora.  O snapshot e o ZS3 guardam as placas escolhidas.
+
+Alguns timbres do SRX-07 (os últimos da lista, como o 470 e o 475) ficam mudos: o arquivo dessa placa não tem as ondas que
+eles pedem.
 
 ## O painel completo, no navegador
 
@@ -86,4 +105,5 @@ Para desinstalar, deixando as ROMs e a memória da XV:
 | o toque num controle não faz nada | a página está em cinza: toque em **SEL/YES** |
 | o painel não aparece no navegador | toque de novo em **Painel VNC**, com a página em vermelho; veja no webconf se **Enable VNC** está ligado |
 | o Zynthian para de ligar instrumentos novos, ou a tela fica preta ao reiniciar a interface | desligue e ligue o aparelho; já aconteceu depois da queda de um teclado Bluetooth |
+| um timbre de placa SRX fica mudo | espere a troca de placa (uns 5 s); veja na página **Expansões** se a placa está num slot |
 | o XV-3080 sumiu da lista | no webconf, *Software > Engines*, veja se ele está ligado; se não estiver lá, rode o `install.sh` de novo |

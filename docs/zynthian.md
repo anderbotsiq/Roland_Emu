@@ -303,7 +303,8 @@ O Anderson tocou depois com o teclado dele, sem problema.
 `tools/zynthian/xv_names.c` (`xv-names`) liga a máquina com as ROMs e as placas do `config.ini`, seleciona cada programa
 por MIDI e lê o nome no visor dela.  As letras do banco e os algarismos são desenhos do próprio firmware: a ferramenta os
 aprende em programas conhecidos, e só aceita o que o visor confirma.  `zynthian/gen_presets.py` faz disso presets LV2, e o
-`install.sh` roda os dois quando as ROMs, as placas ou o `config.ini` mudam (1 min 34 s, sem placas).  `--presets` refaz a
+`install.sh` roda os dois quando as ROMs, as placas ou o `config.ini` mudam (1 min 34 s, sem placas; as placas SRX, uma a
+uma, em [Expansões SRX](#expansões-srx-feita-em-2026-12-15)).  `--presets` refaz a
 lista à força, para quando os patches USER mudarem de nome.
 
 | banco na tela | o que tem | Bank MSB / LSB |
@@ -313,10 +314,9 @@ lista à força, para quando os patches USER mudarem de nome.
 | Patch GM | 256, do General MIDI 2 | 121 / a variação |
 | Ritmo | 4 USER, 12 PR, 9 GM2 | 86 / 0, 86 / 64 a 69, 120 / 0 |
 | Performance | 64 USER, 64 PR | 85 / 0, 64, 65, no canal 16 |
-| Patch XP-A a XP-F | os das placas, se houver | 89 (SR-JV80) e 93 (SRX); ritmos em 88 e 92 |
+| SRX-02 Concert Piano ... | os patches e os ritmos de cada placa da pasta `srx` | 93 / o LSB da placa; ritmos em 92 |
 
-- São 1305 sem placas.  Os 912 nomes USER e PR foram conferidos por um segundo caminho, o SysEx: todos iguais.  Com duas
-  placas SRX, testado no Windows, aparecem os bancos XP-E e XP-F.
+- São 1305 sem placas.  Os 912 nomes USER e PR foram conferidos por um segundo caminho, o SysEx: todos iguais.
 - Os nomes são das ROMs: a lista é feita no aparelho, em `/zynthian/zynthian-plugins/lv2/roland-xv3080-presets.lv2`, e
   nunca entra no repositório.
 - As Performances não estavam no pedido.  Entraram porque, sem elas, o controle Modo levaria sempre à mesma.
@@ -606,3 +606,91 @@ Uma versão nova do Zynthian pode mudar mais: depois dela, conferir se o XV-3080
 O workflow do GitHub Actions passou inteiro no branch `zynthian`, em `56cd775`, `87b2927` e `9dfb83a`: compilação Universal,
 `clap-validator`, `auval` dos três plugins, `pluginval` e a janela no programa de teste.  Ele não tem ROMs, então não confere
 o som.
+
+## Expansões SRX (feita em 2026-12-15)
+
+O XV-3080 de verdade tem dois slots de placa SRX, E e F.  O plugin faz o mesmo: quantas placas houver na pasta, duas em uso
+de cada vez.  O firmware não foi mexido para passar disso.
+
+### As placas
+
+Ficam em `/zynthian/zynthian-my-data/files/roland-xv/xv3080/srx/`, uma por arquivo, com qualquer nome, e nunca vão para o
+GitHub.  O plugin as lê ao abrir (as dez em 0,04 s) e reconhece cada uma pelo número gravado nela.  Um arquivo que não é
+placa, que está incompleto ou que repete o número de outra fica de fora, e o `install.sh` avisa.
+
+As dez do Anderson foram conferidas uma a uma (tamanho, CRC e o conteúdo, pelo `--board-contents`) e copiadas com o CRC igual.
+Todas têm 32 MB e estão completas:
+
+| arquivo | placa | patches | ritmos |
+|---|---|---|---|
+| EXP01.bin | SRX-08 Platinum Trax (JUNO-DS EXP-01) | 448 | 21 |
+| EXP02.bin | SRX-07 Ultimate Keys (JUNO-DS EXP-02) | 475 | 11 |
+| EXP03.bin | SRX-09 World Collection (JUNO-DS EXP-03) | 414 | 12 |
+| EXP04.bin | SRX-02 Concert Piano | 50 | 0 |
+| EXP05.bin | SRX-12 Classic EPs | 50 | 0 |
+| EXP06.bin | SRX-03 Studio SRX | 128 | 12 |
+| EXP07.bin | SRX-10 Big Brass Ensemble | 100 | 0 |
+| EXP08.bin | SRX-04 Symphonique Strings | 128 | 0 |
+| EXP09.bin | SRX-11 Complete Piano | 42 | 0 |
+| EXP10.bin | SRX-06 Complete Orchestra | 449 | 5 |
+
+Os três primeiros são imagens do JUNO-DS com outro número de placa.  O plugin os renumera na memória (é a correção da v0.3.0,
+`80f6368`).
+
+### Como funciona
+
+- **Página Expansões**: Slot E e Slot F, cada um com *Vazio* e as placas pelo nome.  A mesma placa não fica nos dois:
+  escolhida num slot, ela sai do outro.
+- **Lista de timbres**: cada placa é um banco (*SRX-08 Platinum Trax*), com os patches (*SRX-08 001 ...*) e depois os ritmos
+  (*SRX-08 Ritmo 001 ...*).  São 3650 timbres em 20 bancos: 1305 do XV-3080 e 2345 das placas (2284 patches e 61
+  conjuntos de ritmo).  O `install.sh` lê os nomes no visor da máquina, uma placa de cada vez no slot E.
+- **Troca sozinha**: o Zynthian lê a lista de presets uma vez só, ao abrir o instrumento, e não a muda com ele aberto.  Por
+  isso as dez placas aparecem sempre.  Escolher um timbre de uma placa que não está nos slots põe a placa num slot sozinha:
+  no vazio ou, se os dois estão ocupados, no lugar da que foi trocada há mais tempo.  Só uma escolha nova faz isso.  Se um
+  slot muda e a placa do timbre escolhido sai, ela fica fora, e o timbre fica mudo, como na máquina.  O timbre que volta com
+  um snapshot também não é escolha nova: valem os slots do snapshot.
+- **A troca**: o plugin abaixa o som em até 0,2 s e reinicia a máquina emulada com as placas novas, na thread auxiliar.
+  Fica mudo durante a troca e volta no mesmo patch ou Performance.  Os outros instrumentos continuam tocando.
+- **O que fica guardado**: o snapshot e cada ZS3 guardam os slots (são os valores dos controles Slot E e Slot F).  O
+  `roland-xv/placas.conf` guarda a última escolha, e vale quando nada diz outra coisa: ao abrir o instrumento sem snapshot,
+  ou com um snapshot de antes das placas.
+
+### Medido
+
+| teste | resultado |
+|---|---|
+| troca pela tela do Zynthian, do toque no timbre até ele soar | 3,1 a 3,6 s, contando os 0,9 s do próprio toque |
+| troca no ambiente de teste (o plugin mede fechar e abrir a máquina) | 4,0 a 5,2 s |
+| memória | uns 195 MB sem placas, mais uns 30 MB por placa; 280 MB com duas, depois de 10 min de música |
+| as 10 placas: o primeiro, o do meio e o último patch, e o primeiro ritmo | 35 de 36 soam; o mudo é o SRX-07 475 |
+| SRX-07, mais 7 patches | 001, 100, 250 e 400 soam; 470, 474 e 475 ficam mudos |
+| 16 partes com patches das duas placas (SRX-08 e SRX-06), 10 min, duas vezes | 1 e 0 xruns depois do primeiro acorde (2 no primeiro acorde, como sempre); 41% e 38% de dois núcleos; 60 °C, sem throttling |
+| 6 trocas de placa com um FluidSynth tocando acordes, gravado | nenhum xrun; no FluidSynth, nenhum estalo e nenhum buraco |
+| interface do Zynthian reiniciada | voltam as placas, o timbre e o som |
+| snapshot com outras placas nos slots | carregado, os slots passam a ser os dele |
+| Slot E girado para fora da placa do timbre escolhido | a placa fica fora; nenhum xrun na troca |
+
+- **Os mudos do SRX-07**: alguns patches do arquivo EXP-02 pedem ondas que não estão nele (uns 20; já visto na v0.3.0, em
+  [macos.md](macos.md)).  Não é efeito da troca.
+- **Trocas de timbre seguidas**: com 60 trocas a cada 0,6 s, tocando, houve 3 e 1 xruns nos bancos PR e 14 nos das placas
+  (SRX-11 e SRX-12), sempre uns 0,19 s depois da troca.  Sem o plugin, na `scemu-bench` com as duas placas (`--board`), 60
+  trocas a cada 1,5 s deram 12 blocos atrasados nas placas e 9 nos PR.  O custo é do firmware trocando de patch, não do
+  código das placas, e a tabela do tradutor do SH-2 não cresce nem descarta código durante a música.  Ao vivo: trocar de
+  timbre entre as frases.
+
+### Ao vivo
+
+- **Um snapshot por par de placas.**  Dentro dele, ZS3 com timbres das duas placas dos slots trocam sem parar o som.
+- Um ZS3 guarda também os slots.  Se dois ZS3 do mesmo snapshot têm placas diferentes, passar de um ao outro troca a placa,
+  e o XV-3080 fica mudo de 3 a 5 s.
+- O mesmo acontece ao escolher, no meio da música, um timbre de uma placa que não está nos slots.
+
+### Repetir
+
+```
+build-pgo/xv-names /zynthian/zynthian-my-data/files/roland-xv --placa /zynthian/zynthian-my-data/files/roland-xv/xv3080/srx/EXP01.bin
+chrt -f 65 build-pgo/scemu-bench /zynthian/zynthian-my-data/files/roland-xv/xv3080 /root/bench/heavy0.mid --perform --parallel --realtime --lates --board /zynthian/zynthian-my-data/files/roland-xv/xv3080/srx/EXP01.bin --board /zynthian/zynthian-my-data/files/roland-xv/xv3080/srx/EXP10.bin
+```
+
+O primeiro lista os timbres de uma placa (tipo, placa, nome da placa, número, MSB, LSB, programa, nome do timbre).  O segundo
+toca a música pesada com as duas placas nos slots.
