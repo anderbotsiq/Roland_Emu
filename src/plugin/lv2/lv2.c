@@ -12,7 +12,8 @@
  * way.  A preset of a board's patch that is in neither slot puts the board in one, the empty one or else the one changed
  * longer ago, as a board changed on the machine itself: the machine starts again with it, silent meanwhile, and then
  * takes the patch.  Only a patch chosen anew does: the one chosen before, given again to the machine just started without
- * its board, is silent, as on the machine itself.
+ * its board, is silent, as on the machine itself, and so is the one the plugin starts with: a snapshot's slots are the
+ * snapshot's choice.
  *
  * SPDX-License-Identifier: BSD-3-Clause */
 #define _GNU_SOURCE
@@ -113,6 +114,7 @@ typedef struct instance
 	int program[3];                    /* MSB, LSB and program as last seen on the ports; program -1 for none chosen */
 	bool program_due;
 	int chosen[3];                     /* the ports as the host last chose them, kept when the machine opens again */
+	bool chose;                        /* they are: the first, from the host's start or from a snapshot, is no choice */
 	bool fresh;                        /* the program due is a new choice, not the same given again to a machine just opened */
 	uint64_t program_at;               /* the host's frame from which they count as at rest */
 	int channel;                       /* the channel last heard, -1 for none yet, and when */
@@ -604,7 +606,8 @@ static void program_give(instance_t *in)
 	if (memcmp(now, in->program, sizeof(now)))
 	{
 		memcpy(in->program, now, sizeof(now));
-		in->fresh = memcmp(now, in->chosen, sizeof(now)) != 0;
+		in->fresh = in->chose && memcmp(now, in->chosen, sizeof(now)) != 0;
+		in->chose = true;
 		memcpy(in->chosen, now, sizeof(now));
 		/* what the panel chose is there already, and only told to the ports */
 		in->program_due = now[2] >= 0 && !(in->expecting && !memcmp(now, in->expected, sizeof(now)));
@@ -1206,7 +1209,6 @@ static LV2_Handle instantiate(const LV2_Descriptor *descriptor, double rate, con
 	atomic_init(&in->want[1], -1);
 	atomic_init(&in->newer, -2);
 	in->told[0] = in->told[1] = -1;
-	in->chosen[0] = in->chosen[1] = in->chosen[2] = -1;
 	const char *dir = getenv("ROLAND_XV_DIR");
 	snprintf(in->dir, sizeof(in->dir), "%s", dir && *dir ? dir : SCEMU_LV2_DATA_DIR);
 	in->mc = calloc(1, sizeof(*in->mc));
