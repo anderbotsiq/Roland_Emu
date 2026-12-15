@@ -11,7 +11,8 @@
  * The SRX boards (boards.h): two parameters, the slots E and F, which the host sets by patch:Set and is told of the same
  * way.  A preset of a board's patch that is in neither slot puts the board in one, the empty one or else the one changed
  * longer ago, as a board changed on the machine itself: the machine starts again with it, silent meanwhile, and then
- * takes the patch.
+ * takes the patch.  Only a patch chosen anew does: the one chosen before, given again to the machine just started without
+ * its board, is silent, as on the machine itself.
  *
  * SPDX-License-Identifier: BSD-3-Clause */
 #define _GNU_SOURCE
@@ -111,6 +112,8 @@ typedef struct instance
 	bool adopt;                        /* a state's machine has them already */
 	int program[3];                    /* MSB, LSB and program as last seen on the ports; program -1 for none chosen */
 	bool program_due;
+	int chosen[3];                     /* the ports as the host last chose them, kept when the machine opens again */
+	bool fresh;                        /* the program due is a new choice, not the same given again to a machine just opened */
 	uint64_t program_at;               /* the host's frame from which they count as at rest */
 	int channel;                       /* the channel last heard, -1 for none yet, and when */
 	uint64_t heard_at;
@@ -581,6 +584,9 @@ static bool board_there(instance_t *in, const int now[3])
 	const int want[2] = { atomic_load(&in->want[0]), atomic_load(&in->want[1]) };
 	if (want[0] != b && want[1] != b)
 	{
+		/* the patch of a board just taken out of its slot: the slot was the host's choice, and the board stays out */
+		if (!in->fresh)
+			return true;
 		const int newer = atomic_load(&in->newer);
 		const int k = !want[0] ? 0 : !want[1] ? 1 : newer == 0 ? 1 : 0;
 		atomic_store(&in->want[k], b);
@@ -598,6 +604,8 @@ static void program_give(instance_t *in)
 	if (memcmp(now, in->program, sizeof(now)))
 	{
 		memcpy(in->program, now, sizeof(now));
+		in->fresh = memcmp(now, in->chosen, sizeof(now)) != 0;
+		memcpy(in->chosen, now, sizeof(now));
 		/* what the panel chose is there already, and only told to the ports */
 		in->program_due = now[2] >= 0 && !(in->expecting && !memcmp(now, in->expected, sizeof(now)));
 		if (!in->program_due)
@@ -1198,6 +1206,7 @@ static LV2_Handle instantiate(const LV2_Descriptor *descriptor, double rate, con
 	atomic_init(&in->want[1], -1);
 	atomic_init(&in->newer, -2);
 	in->told[0] = in->told[1] = -1;
+	in->chosen[0] = in->chosen[1] = in->chosen[2] = -1;
 	const char *dir = getenv("ROLAND_XV_DIR");
 	snprintf(in->dir, sizeof(in->dir), "%s", dir && *dir ? dir : SCEMU_LV2_DATA_DIR);
 	in->mc = calloc(1, sizeof(*in->mc));
