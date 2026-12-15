@@ -9,6 +9,9 @@
 # --no-update   the checkout as it is, no git pull
 # --rebuild     built again though nothing changed
 # --presets     the list of patches made again though neither the ROMs nor the boards changed (after USER patches were)
+#
+# The SRX boards in $ROMS/srx (docs/zynthian.md, "Expansões") are read one at a time, each alone in slot E, for the list;
+# a file that is not one, or whose patches the machine does not show, is left out and said so.
 # --no-restart  the Zynthian's UI left running even where it must start again to see the change
 # --remove      the bundle and the catalogue's entry taken away; the ROMs and nvram.bin stay
 set -e -o pipefail
@@ -29,7 +32,7 @@ sources() { { git ls-files -s -- src thirdparty CMakeLists.txt cmake tools/zynth
 
 # one line for all that the list of patches is made of: the ROMs, the boards (config.ini) and what reads them
 names_of() {
-	{ find "$DATA" -type f ! -name "nvram.bin*" ! -name "painel.conf*" -printf '%P %s %T@\n' | sort; cat "$DATA/config.ini" 2>/dev/null || true
+	{ find "$DATA" -type f ! -name "nvram.bin*" ! -name "painel.conf*" ! -name "placas.conf*" -printf '%P %s %T@\n' | sort; cat "$DATA/config.ini" 2>/dev/null || true
 	  cat tools/zynthian/xv_names.c src/plugin/lv2/profile.c zynthian/gen_presets.py; } | sha1sum | cut -d' ' -f1
 }
 
@@ -138,10 +141,27 @@ main() {
 	rm -rf "$PLUGINS/../.$BUNDLE.old"
 	say "Plugin em $PLUGINS/$BUNDLE"
 	if [ $presets = yes ]; then
-		say "Lendo os nomes dos timbres na máquina (uns 2 minutos)"
-		local names
+		say "Lendo os nomes dos timbres na máquina (uns 2 minutos, e mais um pouco por placa SRX)"
+		local names one number seen=" "
 		names=$(mktemp)
+		one=$(mktemp)
 		nice build-pgo/xv-names "$DATA" > "$names" 2> "$names.log" || { tail -5 "$names.log"; fail "a leitura dos timbres falhou"; }
+		for f in "$ROMS"/srx/*; do
+			[ -f "$f" ] || continue
+			if nice build-pgo/xv-names "$DATA" --placa "$f" > "$one" 2>> "$names.log"; then
+				number=$(head -1 "$one" | cut -f2)
+				if [[ "$seen" == *" $number "* ]]; then
+					say "  $(basename "$f"): $number, que já está em outro arquivo: fica de fora"
+				else
+					seen="$seen$number "
+					cat "$one" >> "$names"
+					say "  $(basename "$f"): $number, $(grep -c . "$one") timbres"
+				fi
+			else
+				say "  $(basename "$f"): não é uma placa SRX que o XV-3080 mostre por inteiro: fica de fora"
+			fi
+		done
+		rm -f "$one"
 		python3 zynthian/gen_presets.py "$names" "$PLUGINS/../.$PRESETS"
 		rm -f "$names" "$names.log"
 		names_of > "$PLUGINS/../.$PRESETS/made-of"

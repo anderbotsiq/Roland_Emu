@@ -3,10 +3,12 @@
  *
  * Usage: scemu-bench ROMDIR SONG.mid [--seconds 60] [--rate 48000] [--block 128] [--no-jit]
  *                    [--analog] [--realtime] [--skip 3] [--wav OUT.wav] [--perform] [--code] [--parallel] [--lates] [--warm]
+ *                    [--board SRX.bin [--board SRX.bin]]
  *
  * --perform presses the panel's PERFORM before the song: the sixteen parts, where the machine starts in PATCH mode.
  * --parallel has it on two cores (scemu_set_parallel), and tells of the helper.  --lates lists the late blocks,
  * --warm has the machine played unheard before the song (host/warm.h).
+ * --board fits an SRX board, in slot E and then F.
  * --code tells where the effect programs' code is, to tell its samples from the SH-2's in a profile.
  * --realtime leaves each block to its time, as JACK would, rather than running them end to end; --skip leaves the
  * song's first seconds, its program changes, out of the figures. */
@@ -137,6 +139,8 @@ int main(int argc, char **argv)
 	size_t block = 128;
 	bool realtime = false, analog = false, perform = false, code = false, parallel = false, lates = false, warm = false;
 	scemu_config_t config = { 0 };
+	scemu_board_file_t boards[2];
+	int board_count = 0;
 	if (argc < 3)
 		return 2;
 	for (int n = 3; n < argc; n++)
@@ -155,11 +159,17 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[n], "--rate")) rate = (uint32_t)atoi(argv[++n]);
 		else if (!strcmp(argv[n], "--block")) block = (size_t)atoi(argv[++n]);
 		else if (!strcmp(argv[n], "--wav")) wav = argv[++n];
+		else if (!strcmp(argv[n], "--board") && board_count < 2)
+		{
+			boards[board_count] = (scemu_board_file_t){ SCEMU_SLOT_SRX, board_count, argv[++n] };
+			board_count++;
+		}
 		else return 2;
 	}
 
 	char err[1024];
-	const scemu_build_t build = { .model = "xv3080", .romdir = argv[1], .config = config, .computer = -1, .factory = SCEMU_FACTORY_BLANK };
+	const scemu_build_t build = { .model = "xv3080", .romdir = argv[1], .config = config, .computer = -1, .factory = SCEMU_FACTORY_BLANK,
+	                              .boards = boards, .board_count = board_count };
 	scemu_built_t built;
 	const double before = now(CLOCK_MONOTONIC);
 	static player_t p;

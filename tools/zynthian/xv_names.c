@@ -2,6 +2,7 @@
  * machine's own display names them.
  *
  *   xv-names [DIR] > names.tsv      DIR as the LV2 plugin has it (src/plugin/lv2/profile.h)
+ *   xv-names DIR --placa FILE       an SRX board's patches and rhythm sets alone, the board in slot E (boards.h)
  *
  * A line each: KIND (P patch, R rhythm set, F performance), the bank as the panel writes it (USER, PR-A, GM, XP-E ...),
  * its name's second line for a board, the number, MSB, LSB, program (0-127) and the name, by tabs.
@@ -11,6 +12,9 @@
  * one asked for is how a General MIDI 2 variation that is not there is told, which falls back to the first.  Nothing
  * is written: nvram.bin is read, for the USER bank.
  *
+ * With --placa the bank is the board's number (SRX-08), the next column its title, and the number counts from 1 over the
+ * board's patches, and over its rhythm sets: a board's 448 patches go over four bank selects.
+ *
  * The names are the ROMs': what this prints stays on the device (docs/zynthian.md).
  *
  * SPDX-License-Identifier: BSD-3-Clause */
@@ -18,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "host/machine.h"
+#include "plugin/lv2/boards.h"
 #include "plugin/lv2/profile.h"
 
 #define CONTROL_CHANNEL 15         /* a performance is selected on channel 16, the factory's setting */
@@ -159,9 +164,15 @@ static shown_t selected(int channel, int msb, int lsb, int program)
 	return look();
 }
 
+static const xv_srx_t *placa;      /* --placa's board, and its count of what has been printed */
+static int counted;
+
 static void line_out(char kind, const shown_t *s, int msb, int lsb, int program)
 {
-	printf("%c\t%s\t%s\t%d\t%d\t%d\t%d\t%s\n", kind, s->bank, s->board, s->number, msb, lsb, program, s->name);
+	if (placa)
+		printf("%c\tSRX-%02d\t%s\t%d\t%d\t%d\t%d\t%s\n", kind, placa->number, placa->title, ++counted, msb, lsb, program, s->name);
+	else
+		printf("%c\t%s\t%s\t%d\t%d\t%d\t%d\t%s\n", kind, s->bank, s->board, s->number, msb, lsb, program, s->name);
 }
 
 static int total;
@@ -238,6 +249,25 @@ static void boards(const scgui_profile_t *p)
 	}
 }
 
+/* --placa's: as many as the board has, bank select after bank select; false where one is not shown */
+static bool placa_banks(char kind, int msb, int lsb, int count)
+{
+	counted = 0;
+	for (int n = 0; n < count; n++)
+	{
+		const int at = lsb + n / 128, program = n % 128;
+		const shown_t s = selected(0, msb, at, program);
+		if (!s.there || s.rhythm != (kind == 'R'))
+		{
+			fprintf(stderr, "SRX-%02d: %c %d/%d %d is not shown\n", placa->number, kind, msb, at, program);
+			return false;
+		}
+		line_out(kind, &s, msb, at, program);
+		total++;
+	}
+	return true;
+}
+
 static void press(scemu_button_t button)
 {
 	scemu_button(m, button, true);
@@ -249,6 +279,21 @@ static void press(scemu_button_t button)
 int main(int argc, char **argv)
 {
 	const char *dir = argc > 1 ? argv[1] : SCEMU_LV2_DATA_DIR;
+	static xv_srx_t board;
+	if (argc == 4 && !strcmp(argv[2], "--placa"))
+	{
+		if (!xv_srx_read(argv[3], &board))
+		{
+			fprintf(stderr, "%s: not an SRX board\n", argv[3]);
+			return 1;
+		}
+		placa = &board;
+	}
+	else if (argc > 2)
+	{
+		fprintf(stderr, "usage: xv-names [DIR [--placa FILE]]\n");
+		return 2;
+	}
 	static scgui_settings_t settings;
 	static scmachine_t mc;
 	char err[2048] = "", path[600];
@@ -257,6 +302,13 @@ int main(int argc, char **argv)
 	mc.keeps_memory = true;
 	if (!xv_profile(dir, &mc.profile, &two_cores, err, sizeof(err)))
 		fprintf(stderr, "config.ini: %s\n", err);
+	if (placa)
+	{
+		/* the board alone, in slot E */
+		for (int n = 0; n < SCGUI_BOARDS; n++)
+			mc.profile.board[n][0] = 0;
+		snprintf(mc.profile.board[SCEMU_SRJV80_SLOTS], sizeof(mc.profile.board[0]), "%s", placa->path);
+	}
 	xv_nvram_path(dir, path, sizeof(path));
 	size_t size;
 	uint8_t *nvram = xv_file_read(path, &size);
@@ -300,6 +352,16 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	if (placa)
+	{
+		const bool shown = placa_banks('P', XV_SRX_PATCHES, placa->patch_lsb, placa->patches)
+		                   && placa_banks('R', XV_SRX_RHYTHMS, placa->rhythm_lsb, placa->rhythms);
+		fprintf(stderr, "%d\n", total);
+		scmachine_close(&mc);
+		scmachine_free(&mc);
+		free(nvram);
+		return !shown || !total;
+	}
 	banks('P', 0, 87);
 	general();
 	banks('R', 0, 86);

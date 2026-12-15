@@ -8,6 +8,11 @@
  * The Zynthian's snapshots keep control ports alone and no LV2 State, so the SRAM (the USER patches, the system's
  * settings) is kept in nvram.bin beside the ROMs.  The State holds the whole machine for the hosts that keep it.
  *
+ * The SRX boards (boards.h): two parameters, the slots E and F, which the host sets by patch:Set and is told of the same
+ * way.  A preset of a board's patch that is in neither slot puts the board in one, the empty one or else the one changed
+ * longer ago, as a board changed on the machine itself: the machine starts again with it, silent meanwhile, and then
+ * takes the patch.
+ *
  * SPDX-License-Identifier: BSD-3-Clause */
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -25,12 +30,14 @@
 #include <lv2/atom/atom.h>
 #include <lv2/atom/util.h>
 #include <lv2/midi/midi.h>
+#include <lv2/patch/patch.h>
 #include <lv2/state/state.h>
 #include <lv2/urid/urid.h>
 #include "host/machine.h"
 #include "host/resample.h"
 #include "host/volume.h"
 #include "host/warm.h"
+#include "plugin/lv2/boards.h"
 #include "plugin/lv2/panel.h"
 #include "plugin/lv2/profile.h"
 
@@ -61,6 +68,12 @@ static const struct { uint8_t port, cc, centre, neutral; } CONTROLS[] =
 
 #define KEY_LEAST 40               /* milliseconds a key of the panel's window stays down at the least */
 
+#define SLOT_URI XV_PLUGIN_URI "-slot_"   /* e, f: the parameters */
+#define SLOTS_STILL_MS 150         /* the slots asked for unchanged this long before the machine starts again with them */
+#define QUIET_MS 200               /* the most it waits for run() to have faded out */
+
+enum { QUIET_NO, QUIET_WANTED, QUIET_DONE };
+
 enum { COPY_NONE, COPY_WANTED, COPY_MADE };
 
 typedef struct instance
@@ -73,6 +86,7 @@ typedef struct instance
 	uint32_t notify_room;              /* bytes left there in this block */
 	double host_rate;
 	LV2_URID midi_event, atom_chunk, atom_sequence, state_key, message;
+	LV2_URID atom_object, atom_int, atom_float, atom_urid, patch_set, patch_get, patch_property, patch_value, slot_param[2];
 	char dir[512];
 
 	scgui_settings_t settings;
@@ -119,6 +133,17 @@ typedef struct instance
 	bool busy;
 	int expected[3];                   /* the program's ports as the window sets them after a choice made on the panel */
 	bool expecting;
+	int told[2];                       /* the slots as the host was last told, -1 to tell it again */
+
+	/* the SRX slots: the boards, by number (0 none), asked for (run()'s), in the machine (the thread's, and shown for
+	 * run()), and the slot asked for last, -1 none */
+	_Atomic int want[2], shown[2], newer;
+	int has[2];
+	_Atomic int quiet;                 /* the thread asks run() to fade out before the machine is closed */
+	_Atomic bool retell;               /* the host to be told the slots again: it asked for what they cannot have */
+	xv_srx_t srx[XV_SRX_MAX];          /* the thread's, then run()'s to read once srx_known */
+	int srx_count;
+	_Atomic bool srx_known;
 
 	/* the thread's */
 	pthread_t thread;
@@ -191,6 +216,62 @@ static void sram_save(instance_t *in)
 		note("cannot write", path);
 }
 
+/* ---------------------------------------------------------------- the SRX slots, the thread's */
+
+static const xv_srx_t *srx_find(const instance_t *in, int number)
+{
+	for (int n = 0; number > 0 && n < in->srx_count; n++)
+		if (in->srx[n].number == number)
+			return &in->srx[n];
+	return NULL;
+}
+
+/* placas.conf: "E = 8", "F = 2", "recente = F" */
+static void slots_load(instance_t *in)
+{
+	char path[600];
+	xv_slots_path(in->dir, path, sizeof(path));
+	size_t size;
+	char *text = (char *)xv_file_read(path, &size);
+	int slot[2] = { 0, 0 }, newer = -1;
+	for (char *line = text; line && *line; )
+	{
+		char *end = line + strcspn(line, "\r\n"), *next = *end ? end + 1 : end;
+		*end = 0;
+		char letter;
+		int number;
+		if (sscanf(line, " %c = %d", &letter, &number) == 2 && (letter == 'E' || letter == 'F') && srx_find(in, number))
+			slot[letter - 'E'] = number;
+		else if (sscanf(line, " recente = %c", &letter) == 1 && (letter == 'E' || letter == 'F'))
+			newer = letter - 'E';
+		line = next;
+	}
+	free(text);
+	if (slot[0] && slot[0] == slot[1])
+		slot[1] = 0;
+	for (int k = 0; k < 2; k++)
+	{
+		in->has[k] = slot[k];
+		atomic_store(&in->shown[k], slot[k]);
+		/* what the host asked for before this was read stands */
+		int unset = -1;
+		atomic_compare_exchange_strong(&in->want[k], &unset, slot[k]);
+	}
+	int unset = -2;
+	atomic_compare_exchange_strong(&in->newer, &unset, newer);
+}
+
+static void slots_save(instance_t *in)
+{
+	char path[600], text[160];
+	xv_slots_path(in->dir, path, sizeof(path));
+	const int newer = atomic_load(&in->newer);
+	const int n = snprintf(text, sizeof(text), "# As placas SRX nos slots do XV-3080 (escrito pelo plugin)\nE = %d\nF = %d\n%s",
+	                       in->has[0], in->has[1], newer == 0 ? "recente = E\n" : newer == 1 ? "recente = F\n" : "");
+	if (!file_keep(path, text, (size_t)n))
+		note("cannot write", path);
+}
+
 /* ---------------------------------------------------------------- the machine */
 
 static size_t source(void *user, const float **frames, size_t want)
@@ -218,6 +299,13 @@ static void machine_open(instance_t *in)
 	if (!xv_profile(in->dir, &mc->profile, &in->two_cores, err, sizeof(err)))
 		note("config.ini", err);
 	err[0] = 0;
+	/* the slots are the plugin's where it has boards of its own, else config.ini's */
+	if (in->srx_count)
+		for (int k = 0; k < 2; k++)
+		{
+			const xv_srx_t *b = srx_find(in, in->has[k]);
+			snprintf(mc->profile.board[SCEMU_SRJV80_SLOTS + k], sizeof(mc->profile.board[0]), "%s", b ? b->path : "");
+		}
 	pthread_mutex_lock(&in->given_lock);
 	uint8_t *state = in->given;
 	const size_t state_size = in->given_size;
@@ -231,7 +319,21 @@ static void machine_open(instance_t *in)
 	mc->given.state_size = state_size;
 	mc->given.nvram = nvram;
 	mc->given.nvram_size = size;
-	const bool opened = scmachine_open(mc, false, err, sizeof(err));
+	bool opened = scmachine_open(mc, false, err, sizeof(err));
+	if (!opened && in->srx_count && (in->has[0] || in->has[1]))
+	{
+		/* a board the machine will not take: without them, rather than silent */
+		note("the boards are left out", err);
+		scmachine_close(mc);
+		for (int k = 0; k < 2; k++)
+		{
+			mc->profile.board[SCEMU_SRJV80_SLOTS + k][0] = 0;
+			in->has[k] = 0;
+			atomic_store(&in->shown[k], 0);
+		}
+		err[0] = 0;
+		opened = scmachine_open(mc, false, err, sizeof(err));
+	}
 	memset(&mc->given, 0, sizeof(mc->given));
 	free(state);
 	if (!opened)
@@ -276,6 +378,8 @@ static void machine_open(instance_t *in)
 	in->adopt = state_size != 0;
 	in->several = false;
 	in->channel = -1;
+	in->told[0] = in->told[1] = -1;
+	atomic_store(&in->quiet, QUIET_NO);
 	atomic_store(&in->live, true);
 	pthread_mutex_unlock(&in->lock);
 	note("ready", in->two_cores ? "two cores" : "one core");
@@ -317,9 +421,71 @@ static void sram_look(instance_t *in)
 		atomic_store_explicit(&in->copy, COPY_WANTED, memory_order_release);
 }
 
+static void sleep_ms(int ms)
+{
+	struct timespec t = { ms / 1000, (long)(ms % 1000) * 1000000 };
+	nanosleep(&t, NULL);
+}
+
+static bool slots_differ(instance_t *in)
+{
+	return atomic_load(&in->want[0]) != in->has[0] || atomic_load(&in->want[1]) != in->has[1];
+}
+
+/* the boards asked for, once the asking has stopped: faded out, closed and started again with them */
+static void slots_change(instance_t *in)
+{
+	int was[2] = { -1, -1 };
+	for (int still = 0; still < SLOTS_STILL_MS; still += 10)
+	{
+		const int now[2] = { atomic_load(&in->want[0]), atomic_load(&in->want[1]) };
+		if (now[0] != was[0] || now[1] != was[1])
+			still = 0;
+		was[0] = now[0];
+		was[1] = now[1];
+		sleep_ms(10);
+	}
+	if (!slots_differ(in))
+		return;
+	if (atomic_load(&in->live))
+	{
+		atomic_store(&in->quiet, QUIET_WANTED);
+		for (int waited = 0; waited < QUIET_MS && atomic_load(&in->quiet) != QUIET_DONE; waited += 5)
+			sleep_ms(5);
+	}
+	struct timespec from, to;
+	clock_gettime(CLOCK_MONOTONIC, &from);
+	machine_close(in);
+	int asked[2];
+	for (int k = 0; k < 2; k++)
+	{
+		asked[k] = atomic_load(&in->want[k]);
+		in->has[k] = srx_find(in, asked[k]) ? asked[k] : 0;
+	}
+	if (in->has[0] && in->has[0] == in->has[1])
+		in->has[1] = 0;
+	machine_open(in);
+	/* what could not be had is asked for no more, unless the host has asked again since */
+	for (int k = 0; k < 2; k++)
+	{
+		atomic_store(&in->shown[k], in->has[k]);
+		if (in->has[k] != asked[k] && atomic_compare_exchange_strong(&in->want[k], &asked[k], in->has[k]))
+			atomic_store(&in->retell, true);
+	}
+	slots_save(in);
+	clock_gettime(CLOCK_MONOTONIC, &to);
+	char took[64];
+	snprintf(took, sizeof(took), "E %d, F %d, %.2f s", in->has[0], in->has[1],
+	         (double)(to.tv_sec - from.tv_sec) + (double)(to.tv_nsec - from.tv_nsec) / 1e9);
+	note("slots", took);
+}
+
 static void *thread_main(void *user)
 {
 	instance_t *in = user;
+	in->srx_count = xv_srx_scan(in->dir, in->srx, XV_SRX_MAX);
+	slots_load(in);
+	atomic_store(&in->srx_known, true);
 	machine_open(in);
 	while (!atomic_load(&in->stop))
 	{
@@ -334,6 +500,8 @@ static void *thread_main(void *user)
 			machine_close(in);
 			machine_open(in);
 		}
+		else if (in->srx_count && slots_differ(in))
+			slots_change(in);
 		else if (atomic_load(&in->power_due))
 		{
 			free(scmachine_request(in->mc, in->power));
@@ -403,6 +571,26 @@ static void controls_give(instance_t *in)
 	in->again = false;
 }
 
+/* Whether the machine has the board a bank is of.  One in neither slot is asked for in the empty one, or else in the one
+ * asked for longer ago; the program waits for the machine to start again with it. */
+static bool board_there(instance_t *in, const int now[3])
+{
+	const int b = xv_srx_of_bank(in->srx, in->srx_count, now[0], now[1]);
+	if (b < 0)
+		return true;
+	const int want[2] = { atomic_load(&in->want[0]), atomic_load(&in->want[1]) };
+	if (want[0] != b && want[1] != b)
+	{
+		const int newer = atomic_load(&in->newer);
+		const int k = !want[0] ? 0 : !want[1] ? 1 : newer == 0 ? 1 : 0;
+		atomic_store(&in->want[k], b);
+		atomic_store(&in->newer, k);
+		sem_post(&in->wake);
+		return false;
+	}
+	return atomic_load(&in->shown[0]) == want[0] && atomic_load(&in->shown[1]) == want[1];
+}
+
 /* a preset's three ports, which may come in over more than one block: chosen once at rest, in the mode they are of */
 static void program_give(instance_t *in)
 {
@@ -417,7 +605,7 @@ static void program_give(instance_t *in)
 		in->program_at = in->host_frames + (uint64_t)(in->host_rate / 100);
 	}
 	const bool performance = now[0] == PERFORMANCES;
-	if (!in->program_due || performance != (in->mode == 1) || in->host_frames < in->program_at)
+	if (!in->program_due || performance != (in->mode == 1) || in->host_frames < in->program_at || !board_there(in, now))
 		return;
 	const int channel = performance ? CONTROL_CHANNEL : 0;
 	const uint8_t program[2] = { (uint8_t)(0xc0 | channel), (uint8_t)now[2] };
@@ -554,6 +742,84 @@ static bool tell(instance_t *in, int kind, const void *body, uint32_t size)
 	return true;
 }
 
+/* a slot's board to the host, as a patch:Set (jalv prints it, and the Zynthian's control follows) */
+static bool tell_slot(instance_t *in, int k, int number)
+{
+	struct
+	{
+		LV2_Atom_Event event;
+		LV2_Atom_Object_Body object;
+		LV2_Atom_Property_Body key;
+		uint32_t property, pad;
+		LV2_Atom_Property_Body value_key;
+		int32_t value, pad2;
+	} m;
+	if (sizeof(m) > in->notify_room)
+		return false;
+	memset(&m, 0, sizeof(m));
+	m.event.body.size = (uint32_t)(sizeof(m) - sizeof(m.event));
+	m.event.body.type = in->atom_object;
+	m.object.otype = in->patch_set;
+	m.key.key = in->patch_property;
+	m.key.value = (LV2_Atom){ sizeof(uint32_t), in->atom_urid };
+	m.property = in->slot_param[k];
+	m.value_key.key = in->patch_value;
+	m.value_key.value = (LV2_Atom){ sizeof(int32_t), in->atom_int };
+	m.value = number;
+	memcpy((uint8_t *)in->notify + sizeof(LV2_Atom) + ((in->notify->atom.size + 7) & ~7u), &m, sizeof(m));
+	in->notify->atom.size += (uint32_t)sizeof(m);
+	in->notify_room -= (uint32_t)sizeof(m);
+	return true;
+}
+
+static void slots_tell(instance_t *in)
+{
+	if (atomic_exchange(&in->retell, false))
+		in->told[0] = in->told[1] = -1;
+	for (int k = 0; k < 2; k++)
+	{
+		const int now = atomic_load(&in->shown[k]);
+		if (now != in->told[k] && tell_slot(in, k, now))
+			in->told[k] = now;
+	}
+}
+
+/* a slot asked for by the host: a board that is in the other goes from it, as a board is in one slot at a time */
+static void slot_hear(instance_t *in, const LV2_Atom_Object *object)
+{
+	const LV2_Atom *property = NULL, *value = NULL;
+	lv2_atom_object_get(object, in->patch_property, &property, in->patch_value, &value, 0);
+	if (!property || property->type != in->atom_urid || !value)
+		return;
+	const LV2_URID which = ((const LV2_Atom_URID *)property)->body;
+	const int k = which == in->slot_param[0] ? 0 : which == in->slot_param[1] ? 1 : -1;
+	float v;
+	if (k < 0)
+		return;
+	if (value->type == in->atom_float && value->size >= sizeof(float))
+		v = ((const LV2_Atom_Float *)value)->body;
+	else if (value->type == in->atom_int && value->size >= sizeof(int32_t))
+		v = (float)((const LV2_Atom_Int *)value)->body;
+	else
+		return;
+	const int number = v < 0.5f ? 0 : (int)(v + 0.5f);
+	bool known = !number || !atomic_load(&in->srx_known);
+	for (int n = 0; !known && n < in->srx_count; n++)
+		known = in->srx[n].number == number;
+	if (!known)
+	{
+		in->told[k] = -1;
+		return;
+	}
+	if (number == atomic_load(&in->want[k]))
+		return;
+	if (number && atomic_load(&in->want[!k]) == number)
+		atomic_store(&in->want[!k], 0);
+	atomic_store(&in->want[k], number);
+	atomic_store(&in->newer, k);
+	sem_post(&in->wake);
+}
+
 static void queue_drop(scmachine_queue_t *q)
 {
 	atomic_store(&q->tail, atomic_load(&q->head));
@@ -565,6 +831,15 @@ static void panel_hear(instance_t *in)
 	LV2_ATOM_SEQUENCE_FOREACH(in->events, ev)
 	{
 		const uint8_t *data = (const uint8_t *)(ev + 1);
+		if (ev->body.type == in->atom_object && ev->body.size >= sizeof(LV2_Atom_Object_Body))
+		{
+			const LV2_Atom_Object *object = (const LV2_Atom_Object *)&ev->body;
+			if (object->body.otype == in->patch_set)
+				slot_hear(in, object);
+			else if (object->body.otype == in->patch_get)
+				in->told[0] = in->told[1] = -1;
+			continue;
+		}
 		if (ev->body.type != in->message || !ev->body.size)
 			continue;
 		if (data[0] == PANEL_OPEN)
@@ -768,6 +1043,8 @@ static void run(LV2_Handle handle, uint32_t frames)
 {
 	instance_t *in = handle;
 	panel_begin(in, frames);
+	if (atomic_load(&in->srx_known) && in->srx_count)
+		slots_tell(in);
 	if (!in->panel || !frames)
 	{
 		render_block(in, frames);
@@ -788,7 +1065,8 @@ static void render_block(instance_t *in, uint32_t frames)
 		return;
 	if (atomic_load(&in->mc->power) != SCMACHINE_ON)
 		in->was_off = true;
-	if (!atomic_load(&in->live) || atomic_load(&in->mc->power) != SCMACHINE_ON || pthread_mutex_trylock(&in->lock) != 0)
+	const int quiet = atomic_load(&in->quiet);
+	if (quiet == QUIET_DONE || !atomic_load(&in->live) || atomic_load(&in->mc->power) != SCMACHINE_ON || pthread_mutex_trylock(&in->lock) != 0)
 		goto silent;
 	if (!in->rs || pthread_mutex_trylock(&in->mc->lock) != 0)
 	{
@@ -828,6 +1106,17 @@ static void render_block(instance_t *in, uint32_t frames)
 		done += part;
 	}
 	in->host_frames = ends;
+	if (quiet == QUIET_WANTED)
+	{
+		/* the machine is to be closed: down to nothing over this block, silent after it */
+		for (uint32_t k = 0; k < frames; k++)
+		{
+			const float g = 1.0f - (float)(k + 1) / (float)frames;
+			in->left[k] *= g;
+			in->right[k] *= g;
+		}
+		atomic_store(&in->quiet, QUIET_DONE);
+	}
 	if (in->panel)
 		panel_tell(in, true);
 	if (atomic_load_explicit(&in->copy, memory_order_acquire) == COPY_WANTED)
@@ -839,6 +1128,8 @@ static void render_block(instance_t *in, uint32_t frames)
 	pthread_mutex_unlock(&in->lock);
 	return;
 silent:
+	if (atomic_load(&in->quiet) == QUIET_WANTED)
+		atomic_store(&in->quiet, QUIET_DONE);
 	if (in->panel)
 		panel_tell(in, false);
 	memset(in->left, 0, frames * sizeof(float));
@@ -893,6 +1184,20 @@ static LV2_Handle instantiate(const LV2_Descriptor *descriptor, double rate, con
 	in->atom_sequence = map->map(map->handle, LV2_ATOM__Sequence);
 	in->message = map->map(map->handle, XV_PANEL_MESSAGE);
 	in->state_key = map->map(map->handle, PLUGIN_URI "-state");
+	in->atom_object = map->map(map->handle, LV2_ATOM__Object);
+	in->atom_int = map->map(map->handle, LV2_ATOM__Int);
+	in->atom_float = map->map(map->handle, LV2_ATOM__Float);
+	in->atom_urid = map->map(map->handle, LV2_ATOM__URID);
+	in->patch_set = map->map(map->handle, LV2_PATCH__Set);
+	in->patch_get = map->map(map->handle, LV2_PATCH__Get);
+	in->patch_property = map->map(map->handle, LV2_PATCH__property);
+	in->patch_value = map->map(map->handle, LV2_PATCH__value);
+	in->slot_param[0] = map->map(map->handle, SLOT_URI "e");
+	in->slot_param[1] = map->map(map->handle, SLOT_URI "f");
+	atomic_init(&in->want[0], -1);
+	atomic_init(&in->want[1], -1);
+	atomic_init(&in->newer, -2);
+	in->told[0] = in->told[1] = -1;
 	const char *dir = getenv("ROLAND_XV_DIR");
 	snprintf(in->dir, sizeof(in->dir), "%s", dir && *dir ? dir : SCEMU_LV2_DATA_DIR);
 	in->mc = calloc(1, sizeof(*in->mc));
