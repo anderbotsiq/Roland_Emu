@@ -38,5 +38,7 @@ echo "profiles: $(find "$build" -name '*.gcda' | wc -l)"
 cmake -S . -B "$build" \
 	-DCMAKE_C_FLAGS_RELEASE="$flags -fprofile-use -fprofile-correction -fprofile-partial-training -Wno-missing-profile -Wno-coverage-mismatch" \
 	-DCMAKE_EXE_LINKER_FLAGS="" > /dev/null
+# the bench again too, though not asked for: the counting one left there runs five times slower, and looks like the real one
+[[ " ${targets[*]} " == *" scemu-bench "* ]] || targets+=(scemu-bench)
 cmake --build "$build" --target "${targets[@]}" -j4 > "$build/build.log" 2>&1 || { tail -20 "$build/build.log"; exit 1; }
 echo "built in $build: ${targets[*]}"
