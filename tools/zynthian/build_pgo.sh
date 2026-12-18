@@ -15,10 +15,13 @@ targets=("${@:-scemu-bench}")
 flags="-O3 -mcpu=native -DNDEBUG"
 
 rm -rf "$build"
-# the linker of Debian 12 falls over the counting build; gold does not
+# the linker of Debian 12 (Oram) falls over the counting build; gold does not.  Debian 13 (Vangelis) has no gold, and its
+# own linker builds it
+linker=""
+command -v ld.gold > /dev/null && linker="-fuse-ld=gold"
 cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release \
 	-DCMAKE_C_FLAGS_RELEASE="$flags -fprofile-generate -fprofile-update=atomic" \
-	-DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=gold -fprofile-generate" > /dev/null
+	-DCMAKE_EXE_LINKER_FLAGS="$linker -fprofile-generate" > /dev/null
 cmake --build "$build" --target scemu-bench -j4 > "$build/counting.log" 2>&1 || { tail -20 "$build/counting.log"; exit 1; }
 
 songs=$(mktemp -d)

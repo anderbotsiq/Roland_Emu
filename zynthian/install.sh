@@ -106,11 +106,14 @@ main() {
 		was=$(git rev-parse HEAD)
 		git pull -q --ff-only || fail "o git pull falhou: há mudanças locais ou não há internet (--no-update segue sem ele)"
 		if [ "$(git rev-parse HEAD)" != "$was" ]; then
-			git submodule update -q --init
+			git submodule update -q --init --recursive
 			# this script may be another now
 			exec "$self" "$@" --no-update
 		fi
 	fi
+
+	# a fresh clone has the submodules' own submodules missing (quickdom's): a no-op where they are there
+	git submodule update -q --init --recursive || fail "faltam submódulos e o git não conseguiu baixá-los"
 
 	[ -n "$(find "$ROMS" -type f ! -name "nvram.bin*" 2>/dev/null | head -1)" ] || fail "as ROMs do XV-3080 não estão em $ROMS"
 	local of=build-pgo/built-of
