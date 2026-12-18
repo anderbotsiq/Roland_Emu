@@ -113,7 +113,7 @@ main() {
 	fi
 
 	# a fresh clone has the submodules' own submodules missing (quickdom's): a no-op where they are there
-	git submodule update -q --init --recursive || fail "faltam submódulos e o git não conseguiu baixá-los"
+	git submodule update -q --init --recursive > /dev/null 2>&1 || fail "faltam submódulos e o git não conseguiu baixá-los"
 
 	[ -n "$(find "$ROMS" -type f ! -name "nvram.bin*" 2>/dev/null | head -1)" ] || fail "as ROMs do XV-3080 não estão em $ROMS"
 	local of=build-pgo/built-of

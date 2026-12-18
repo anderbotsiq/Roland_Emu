@@ -20,14 +20,17 @@
 #define PANEL_AHEAD (64 << 10)     /* the most the plugin sends ahead of what the window says it has had */
 #define PANEL_ROOM (16 << 10)      /* the event ports' size, as roland-xv3080.ttl asks for it */
 
-/* as roland-xv3080.ttl numbers them */
+/* as roland-xv3080.ttl numbers them: the controls first.  The Zynthian of Vangelis numbers the slots' parameters from how
+ * many controls there are, not from the last port, and where other ports came before the controls, the slots took the
+ * numbers of the last two of them (Program and Painel VNC), and these were gone from its pages */
 enum
 {
-	PORT_EVENTS, PORT_LEFT, PORT_RIGHT, PORT_MODE, PORT_ANALOG, PORT_MASTER,
+	PORT_MODE, PORT_ANALOG, PORT_MASTER,
 	PORT_VOLUME, PORT_PAN, PORT_REVERB, PORT_CHORUS,
 	PORT_CUTOFF, PORT_RESONANCE, PORT_ATTACK, PORT_RELEASE,
 	PORT_MODULATION, PORT_PORTAMENTO, PORT_PORTAMENTO_TIME, PORT_BEND_RANGE,
-	PORT_PANIC, PORT_MSB, PORT_LSB, PORT_PROGRAM, PORT_PANEL, PORT_NOTIFY, PORT_COUNT
+	PORT_PANIC, PORT_MSB, PORT_LSB, PORT_PROGRAM, PORT_PANEL,
+	PORT_EVENTS, PORT_LEFT, PORT_RIGHT, PORT_NOTIFY, PORT_COUNT
 };
 
 enum

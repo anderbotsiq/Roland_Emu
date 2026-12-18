@@ -18,8 +18,10 @@ import numpy as np
 
 URI = b'https://github.com/anderbotsiq/roland-emu#xv3080'
 RATE, BLOCK = 48000, 256
-NAMES = ('events', 'l', 'r', 'modo', 'analog', 'volume_master', 'volume', 'pan', 'reverb', 'chorus', 'cutoff', 'resonance',
-         'attack', 'release', 'modulation', 'portamento', 'portamento_time', 'bend_range', 'panic', 'bank_msb', 'bank_lsb', 'program', 'painel')
+# the ports in the order roland-xv3080.ttl numbers them: the controls, then MIDI in and the two outputs
+NAMES = ('modo', 'analog', 'volume_master', 'volume', 'pan', 'reverb', 'chorus', 'cutoff', 'resonance', 'attack', 'release',
+         'modulation', 'portamento', 'portamento_time', 'bend_range', 'panic', 'bank_msb', 'bank_lsb', 'program', 'painel',
+         'events', 'l', 'r')
 NEUTRAL = dict(modo=0, analog=1, volume_master=64, volume=100, pan=0, reverb=127, chorus=127, cutoff=0, resonance=0, attack=0,
                release=0, modulation=0, portamento=0, portamento_time=20, bend_range=2, panic=0, bank_msb=0, bank_lsb=0, program=-1, painel=0)
 
@@ -57,12 +59,12 @@ class Plugin:
         self.events = C.create_string_buffer(8192)
         self.audio = np.zeros((2, BLOCK), 'f4')
         self.port = {}
-        self.d.connect_port(self.h, 0, C.cast(self.events, C.c_void_p))
+        self.d.connect_port(self.h, NAMES.index('events'), C.cast(self.events, C.c_void_p))
         for n in (0, 1):
-            self.d.connect_port(self.h, 1 + n, self.audio[n].ctypes.data)
-        for n, name in enumerate(NAMES[3:], 3):
+            self.d.connect_port(self.h, NAMES.index('lr'[n]), self.audio[n].ctypes.data)
+        for name in NEUTRAL:
             self.port[name] = C.c_float(NEUTRAL[name])
-            self.d.connect_port(self.h, n, C.cast(C.pointer(self.port[name]), C.c_void_p))
+            self.d.connect_port(self.h, NAMES.index(name), C.cast(C.pointer(self.port[name]), C.c_void_p))
         self.midi = self.urids[b'http://lv2plug.in/ns/ext/midi#MidiEvent']
         self.due = []
 
