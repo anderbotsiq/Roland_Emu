@@ -46,6 +46,7 @@ enum
 	PANEL_PROGRAM = 'N',       /* panel_program_t: what was chosen on the panel, sent before the ports are set to it */
 	/* the plugin's */
 	PANEL_TOGGLE = 'W',        /* the Painel control pressed: the window opened, or closed */
+	PANEL_ZERO = 'Z',          /* uint8_t: a button's port taken, to be put back to 0 where the host sees it */
 	PANEL_STATUS = 'S',        /* panel_status_t */
 	PANEL_LCD = 'L',           /* scemu_lcd_t */
 	PANEL_SAID = 'R',          /* the port, then bytes of its MIDI OUT */

@@ -68,6 +68,8 @@ typedef struct ui
 	double rest_until, frame_at, cores_at;   /* now_ms's: the next frame, the last, the next look at where the sound plays */
 	int asked;                         /* identity requests of the editor's since the window opened */
 	bool toggle;                       /* asked for since the last tick: not done inside the host's port_event */
+	uint32_t zero;                     /* the ports to be put back to 0, one bit each, likewise */
+	uint32_t tiny;                     /* and those last put back to TINY rather than 0 */
 	char *kept;                        /* what the editor keeps between sessions */
 	char panel[16];
 	bool editor_shown;
@@ -155,6 +157,9 @@ static void flush(ui_t *u)
 	memmove(u->out, u->out + at, u->out_size - at);
 	u->out_size -= at;
 }
+
+/* a button let go, though not 0 (idle) */
+#define TINY 0.000001f
 
 static void set_port(ui_t *u, int port, float value)
 {
@@ -642,6 +647,15 @@ static void heard_take(ui_t *u, const uint8_t *bytes, size_t count)
 static int idle(LV2UI_Handle handle)
 {
 	ui_t *u = handle;
+	for (int port = 0; u->zero; port++)
+		if (u->zero & 1u << port)
+		{
+			/* the jalv of the Zynthian prints no line the same as the one before it, and a second 0 of the same button,
+			 * with nothing between, would never come back to its control: 0 and TINY by turns, both up to the plugin */
+			u->zero &= ~(1u << port);
+			u->tiny ^= 1u << port;
+			set_port(u, port, u->tiny & 1u << port ? TINY : 0);
+		}
 	if (u->toggle)
 	{
 		u->toggle = false;
@@ -731,6 +745,13 @@ static void port_event(LV2UI_Handle handle, uint32_t port, uint32_t size, uint32
 	if (data[0] == PANEL_TOGGLE)
 	{
 		u->toggle = !u->toggle;
+		return;
+	}
+	if (data[0] == PANEL_ZERO)
+	{
+		/* a button of the plugin's taken (lv2.c, button_back): put back where the host sees it, at the next tick */
+		if (n == 1 && data[1] < PORT_COUNT)
+			u->zero |= 1u << data[1];
 		return;
 	}
 	if (!u->window)

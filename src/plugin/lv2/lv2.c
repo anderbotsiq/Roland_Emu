@@ -671,6 +671,8 @@ static void to_machine(instance_t *in, const uint8_t *bytes, size_t count, uint3
 		in->again = true;
 }
 
+static void button_back(instance_t *in, int port);
+
 static void take_controls(instance_t *in)
 {
 	scemu_t *m = in->mc->m;
@@ -722,13 +724,13 @@ static void take_controls(instance_t *in)
 		if (!in->program_due || (in->program[0] == PERFORMANCES) != (in->mode == 1))
 			controls_give(in);
 	}
-	/* a trigger (pprop:trigger) is the host's to put back; jalv leaves it up, and the next press would change nothing */
+	/* a button (button_back): jalv leaves it up, and the next press would change nothing */
 	const bool pressed = in->control[PORT_PANIC] && *in->control[PORT_PANIC] > 0.5f;
 	if (pressed && !in->panicked)
 		panic(in);
 	in->panicked = pressed;
 	if (pressed)
-		*(float *)in->control[PORT_PANIC] = 0;
+		button_back(in, PORT_PANIC);
 }
 
 /* ---------------------------------------------------------------- the panel's window (panel.h) */
@@ -1035,8 +1037,9 @@ static void panel_begin(instance_t *in, uint32_t frames)
 	}
 	if (in->events)
 		panel_hear(in);
+	/* up before the machine is: a snapshot's, put back as the instrument opens, and no press */
 	const bool pressed = in->control[PORT_PANEL] && *in->control[PORT_PANEL] > 0.5f;
-	if (pressed && !in->panel_pressed)
+	if (pressed && !in->panel_pressed && atomic_load(&in->live))
 	{
 		/* the one event a closed window has: what it says it has had counts from its opening */
 		if (!in->panel)
@@ -1045,7 +1048,21 @@ static void panel_begin(instance_t *in, uint32_t frames)
 	}
 	in->panel_pressed = pressed;
 	if (pressed)
-		*(float *)in->control[PORT_PANEL] = 0;
+		button_back(in, PORT_PANEL);
+}
+
+/* Panic and Painel VNC are buttons: two states, both "trig" on the screen, a press a rise to 1.  Not pprop:trigger: the
+ * Zynthian of Vangelis gives a control of one label the same least and most, and its press sent nothing.  The port taken
+ * is put back to 0 here, for the next press to be a rise again, and by the plugin's UI (ui.c, open in jalv whether or not
+ * its window is) where the host sees it, for the host's own next press and for what a snapshot keeps.  A host with no UI
+ * of the plugin's keeps 1: its next press puts 0 and is lost, the one after it counts. */
+static void button_back(instance_t *in, int port)
+{
+	*(float *)in->control[port] = 0;
+	if (!in->panel)
+		in->panel_sent = in->panel_had = 0;
+	const uint8_t b = (uint8_t)port;
+	tell(in, PANEL_ZERO, &b, 1);
 }
 
 static void render_block(instance_t *in, uint32_t frames);
