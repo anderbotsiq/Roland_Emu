@@ -128,7 +128,7 @@ somas de cada arquivo em `SHA256SUMS-oram.txt`.  Nada disso vai para o GitHub.
 Se depois de uma atualização do Zynthian os bancos sumirem, repita só o passo 2.
 
 **Ao vivo**: XV-3080, Virtual JV e FluidSynth cabem juntos, com folga.  Depois de abrir um snapshot com os três, espere
-**um minuto** antes de tocar: no começo pode haver um ou outro estalo.
+**um minuto e meio** antes de tocar: no começo pode haver um ou outro estalo.
 
 ## Se algo não funcionar
 
@@ -151,16 +151,23 @@ Funciona como no Oram, com estas diferenças:
   **001-Oram**.
 - **As suas SoundFonts e o Virtual JV** foram copiados do cartão do Oram em 2026-12-19.  Onde ficam e como repor:
   *SoundFonts e Virtual JV*, abaixo.
-- **O que ainda falta** nos snapshots do banco 001-Oram:
+- **Oito snapshots do Oram abriam com algum som faltando.**  Os originais continuam como estavam, e cada um tem uma cópia
+  corrigida no mesmo banco, **001-Oram**.  Use as cópias:
 
-  | snapshot | o que fica mudo | o que fazer |
+  | original | cópia corrigida | o que mudou |
   |---|---|---|
-  | 008 | o efeito ZynChorus, que não existe no Vangelis | escolher outro chorus |
-  | 009 | o piano elétrico StereoRhodes | escolher outro |
-  | 014 | a bateria Salamander Drumkit | instalar em *Library > Packages*, no webconf, ou escolher outra |
-  | 016, 018, 019 | o piano: no Vangelis ele se chama *Zynthian Salamander Grand* | escolher esse na lista *Pianos* e gravar |
-  | 017 | a `MS50-Ensemble.sf2`, que já não estava no cartão do Oram; toca no lugar um som da SoundFont padrão | escolher uma das *SoltonMS50* e gravar |
-  | 020 | o timbre é da placa SRX-10, e o snapshot foi gravado com outras duas placas nos slots | escolher o timbre de novo e gravar |
+  | 008 | 021-Drone 008 corrigido | ZynChorus, que não existe no Vangelis, trocado pelo *Calf Multi Chorus* |
+  | 009 | 022-Zynesthesia 009 corrigido | piano elétrico StereoRhodes trocado pelo *jRhodes3d* |
+  | 014 | 023-Useless 014 corrigido | bateria Salamander, que não está instalada, trocada pela *gmkit* |
+  | 016 | 024-Missa 016 corrigido | piano: *Zynthian Salamander Grand* |
+  | 017 | 025-Efeitos 017 corrigido | `MS50-Ensemble.sf2`, que já não existia no Oram, trocada pela *SoltonMS50 Ensemble* |
+  | 018 | 026-Missa 018 corrigido | piano: *Zynthian Salamander Grand*, também nos ZS3 |
+  | 019 | 027-Cenas 019 corrigido | piano: *Zynthian Salamander Grand*, também no ZS3 que o usa |
+  | 020 | 028-XV-3080 020 corrigido | a placa SRX-10, que é a do timbre, no slot E; *Global Transpose* em 0 |
+
+- **O piano Zynthian Salamander Grand só toca no Sfizz.**  No LinuxSampler ele derruba o motor, e os snapshots abertos
+  depois falham até reiniciar a interface (*Admin > Restart UI*).
+- **Não abra o 020 original**: ele põe o *Global Transpose* em +24, duas oitavas acima em tudo.
 - **Trocar de snapshot** deixa o XV-3080 mudo por uns 6 s (no Oram, 5).  Ao vivo, prefira ZS3 ainda mais.
 - **Com outro instrumento tocando junto** (FluidSynth), pode haver um estalo curto a cada uns 10 minutos.  No Oram, nenhum.
 - **MIDI Learn**: depois de aprender, gire o botão **de ponta a ponta** uma vez.  O Zynthian precisa disso para saber que tipo

@@ -729,7 +729,7 @@ imagem nova), e a atualização rodada depois.
 | 014 (Useless) | o sfz Salamander Drumkit (há um pacote dele no webconf) |
 | 016, 018, 019 | o piano `Salamander/Grand Piano V2.sfz`; no Vangelis é `Zynthian Salamander Grand/AccurateSalamanderGrand-Z.sfz` |
 | 017 | `MS50-Ensemble.sf2`, que não estava nem no cartão do Oram; o FluidSynth toca no lugar a SoundFont padrão do Debian |
-| 020 | nada: foi gravado com as placas 6 e 3 nos slots e um timbre da 7 (SRX-10), e fica mudo pela regra dos slots |
+| 020 | nada: foi gravado com a SRX-06 e a SRX-03 nos slots e um timbre da SRX-10, e fica mudo pela regra dos slots |
 
   Faltavam também as SoundFonts do usuário e o Virtual JV; foram copiados (abaixo).
 
@@ -757,6 +757,15 @@ sobrescrever nenhum.  Pastas e como repor: [zynthian-guia.md](zynthian-guia.md).
 | os três, logo depois de abrir o snapshot: 30 s e 120 s | 4 e 4, de até 2,9 ms, o último aos 70 s | até 66% | 22% | 66 °C |
 
 Na linha de 8 minutos, o XV-3080 usou 35% de um núcleo na conta do sistema, o Virtual JV 34% e o FluidSynth 3%.
+
+**As cópias corrigidas** (2026-12-19): 021 a 028 no banco `001-Oram`, uma para cada um dos oito acima; os originais não mudaram (SHA-256
+igual).  Trocas: [zynthian-guia.md](zynthian-guia.md).  Abertas pela interface, cada instrumento tocado e medido, e os ZS3
+de 026 e 027 também: todos soam.
+
+- **O LinuxSampler cai** ao carregar `AccurateSalamanderGrand-Z.sfz`, e toca o `jRhodes3d.sfz` mudo.  Com o motor morto, o próximo
+  snapshot que usa o LinuxSampler falha (`'>=' not supported between 'NoneType' and 'int'`, no `ls_set_channel`).  Por isso
+  nas cópias a chain do piano usa o Sfizz (`SF`), que toca os dois.
+- Os valores de Slot E e Slot F são o número da placa SRX (10 = SRX-10), não o do arquivo `EXPnn.bin`.
 
 ### O que mudou no código
 
