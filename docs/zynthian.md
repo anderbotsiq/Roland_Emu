@@ -727,7 +727,7 @@ imagem nova), e a atualização rodada depois.
 | 008 (Drone) | o engine JV/ZynChorus, que não existe no Vangelis |
 | 009 (Zynesthesia) | o sfz StereoRhodes |
 | 016, 018, 019 | o piano Salamander, que no Vangelis tem outro nome |
-| 015 a 019 e o `last_state` | SoundFonts do usuário que não estão no cartão nem no backup: `Fantasia.sf2`, `MS50-Ensemble.sf2`, `Red-PD-Analog Pad.sf2` e `SoltonMS50_Ensemble_Igreja35.sf2` (só este está no PC) |
+| 015 a 019 e o `last_state` | SoundFonts do usuário que não estão no cartão nem no backup: `Fantasia.sf2`, `MS50-Ensemble.sf2`, `Red-PD-Analog Pad.sf2` e `SoltonMS50_Ensemble_Igreja35.sf2` (só este estava no PC, e foi copiado em 2026-12-19; quem o usava era o `last_state`) |
 
 - **Duas oitavas acima**: o `last_state` do Oram tem *Global Transpose* +24 (`midi_transpose`), uma opção do Zynthian.  O
   plugin toca a nota 60 como C4 (teste l).

@@ -118,9 +118,9 @@ Funciona como no Oram, com estas diferenças:
   do Oram**: ela quebra a imagem nova.  Depois, rode a atualização pelo menu.  Os snapshots do Oram ficaram no banco
   **001-Oram**.
 - **Faltam no Vangelis** alguns sons que os snapshots do Oram usam: o engine ZynChorus (008), o sfz StereoRhodes (009) e o
-  piano Salamander com o nome antigo (016, 018, 019).  As suas SoundFonts `Fantasia.sf2`, `MS50-Ensemble.sf2`,
-  `Red-PD-Analog Pad.sf2` e `SoltonMS50_Ensemble_Igreja35.sf2` não estão no cartão: copie-as para
-  `/zynthian/zynthian-my-data/soundfonts/sf2/`.
+  piano Salamander com o nome antigo (016, 018, 019).  As suas SoundFonts `Fantasia.sf2` (015),
+  `Red-PD-Analog Pad.sf2` (016, 018, 019) e `MS50-Ensemble.sf2` (017) não estão no cartão: copie-as para
+  `/zynthian/zynthian-my-data/soundfonts/sf2/`.  A `SoltonMS50_Ensemble_Igreja35.sf2` já está lá desde 2026-12-19.
 - **Trocar de snapshot** deixa o XV-3080 mudo por uns 6 s (no Oram, 5).  Ao vivo, prefira ZS3 ainda mais.
 - **Com outro instrumento tocando junto** (FluidSynth), pode haver um estalo curto a cada uns 10 minutos.  No Oram, nenhum.
 - **MIDI Learn**: depois de aprender, gire o botão **de ponta a ponta** uma vez.  O Zynthian precisa disso para saber que tipo
