@@ -726,11 +726,37 @@ imagem nova), e a atualização rodada depois.
 |---|---|
 | 008 (Drone) | o engine JV/ZynChorus, que não existe no Vangelis |
 | 009 (Zynesthesia) | o sfz StereoRhodes |
-| 016, 018, 019 | o piano Salamander, que no Vangelis tem outro nome |
-| 015 a 019 e o `last_state` | SoundFonts do usuário que não estão no cartão nem no backup: `Fantasia.sf2`, `MS50-Ensemble.sf2`, `Red-PD-Analog Pad.sf2` e `SoltonMS50_Ensemble_Igreja35.sf2` (só este estava no PC, e foi copiado em 2026-12-19; quem o usava era o `last_state`) |
+| 014 (Useless) | o sfz Salamander Drumkit (há um pacote dele no webconf) |
+| 016, 018, 019 | o piano `Salamander/Grand Piano V2.sfz`; no Vangelis é `Zynthian Salamander Grand/AccurateSalamanderGrand-Z.sfz` |
+| 017 | `MS50-Ensemble.sf2`, que não estava nem no cartão do Oram; o FluidSynth toca no lugar a SoundFont padrão do Debian |
+| 020 | nada: foi gravado com as placas 6 e 3 nos slots e um timbre da 7 (SRX-10), e fica mudo pela regra dos slots |
+
+  Faltavam também as SoundFonts do usuário e o Virtual JV; foram copiados (abaixo).
 
 - **Duas oitavas acima**: o `last_state` do Oram tem *Global Transpose* +24 (`midi_transpose`), uma opção do Zynthian.  O
   plugin toca a nota 60 como C4 (teste l).
+
+### SoundFonts e Virtual JV (2026-12-19)
+
+Copiados do cartão do Oram, só lido, para o PC (13 GB) e do PC para o Vangelis: 198 arquivos, todos com o SHA-256 igual, sem
+sobrescrever nenhum.  Pastas e como repor: [zynthian-guia.md](zynthian-guia.md).
+
+- **Virtual JV** (`jv880_juce` de giulioz): o `.so` do Vangelis é idêntico ao do Oram, mas vem desligado no catálogo e com
+  `banks.ttl` e `presets.ttl` vazios.  Quem os faz é o `generate_lv2_presets_VirtualJV.py`, do Zynthian, a partir das ROMs em
+  `/root/.config/JV880` (confere nome e SHA-1), chamado pelo `regenerate_lv2_presets.sh`.  O `presets.ttl` ficou igual ao do
+  Oram byte a byte: 23 bancos, 4372 timbres.
+- **Som**: um timbre de cada uma das 126 SoundFonts e de cada um dos 23 bancos do Virtual JV, tocados e gravados: todos
+  soam, sem buraco.  O primeiro timbre sorteado do XP-13 (*Dow for Pefm*) ficou mudo; outros quatro do mesmo banco soam.  Nos 149 testes
+  houve 5 xruns, que ao repetir não caem sempre no mesmo som: a medida usa um cliente de JACK em Python.
+
+| tocando juntos, sem pausa | xruns | JACK | Pi inteiro | temperatura |
+|---|---|---|---|---|
+| cada um dos três só, e aos pares, 110 s cada | 0 | 24 a 33% | 17 a 21% | 68 °C |
+| XV-3080, Virtual JV e FluidSynth, acordes de 6 notas, 110 s, duas vezes | 0 | até 34% | 21% | 66 °C |
+| os três, acordes de 10 notas, 8 min | 0 | até 33% | 22% | 67 °C, sem throttling |
+| os três, logo depois de abrir o snapshot: 30 s e 120 s | 4 e 4, de até 2,9 ms, o último aos 70 s | até 66% | 22% | 66 °C |
+
+Na linha de 8 minutos, o XV-3080 usou 35% de um núcleo na conta do sistema, o Virtual JV 34% e o FluidSynth 3%.
 
 ### O que mudou no código
 

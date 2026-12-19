@@ -98,6 +98,38 @@ Para desinstalar, deixando as ROMs e a memória da XV:
 /root/roland-xv/zynthian/install.sh --remove
 ```
 
+## SoundFonts e Virtual JV
+
+Onde ficam os seus arquivos no Vangelis (as mesmas pastas do Oram):
+
+| o quê | pasta no Zynthian |
+|---|---|
+| SoundFonts (126 arquivos `.sf2`, 12 GB) | `/zynthian/zynthian-my-data/soundfonts/sf2/` |
+| ROMs do Virtual JV e as 19 placas SR-JV80 | `/root/.config/JV880/` |
+| gravações | `/zynthian/zynthian-my-data/capture/` |
+| sons do Sharp Stage Pianos (só os sons; o programa não está instalado) | `/zynthian/zynthian-my-data/sharp-pianos/` |
+
+A cópia de segurança fica no PC, em `Documents\Zynthian_Backup\Oram-dados-2026-12-19`, com as mesmas pastas dentro e as
+somas de cada arquivo em `SHA256SUMS-oram.txt`.  Nada disso vai para o GitHub.
+
+**Repor uma SoundFont**: copie o `.sf2` para a pasta da tabela.  Ela aparece na lista do FluidSynth ao abrir o instrumento.
+
+**Repor o Virtual JV** num cartão novo.  O programa já vem com o Zynthian, desligado e sem ROMs:
+
+1. Copie a pasta `JV880` para `/root/.config/`, sem mudar o nome de nenhum arquivo.
+2. Faça a lista de timbres, pelo `ssh`.  Deve falar em 23 bancos, de *JV880 Factory Internal* a *XP-19 House*:
+
+   ```
+   regenerate_lv2_presets.sh https://github.com/giulioz/jv880_juce.git
+   ```
+
+3. No webconf, *Software > Engines*, marque **VirtualJV**.  Ele aparece em *Add Chain > Instrument > Synth*.
+
+Se depois de uma atualização do Zynthian os bancos sumirem, repita só o passo 2.
+
+**Ao vivo**: XV-3080, Virtual JV e FluidSynth cabem juntos, com folga.  Depois de abrir um snapshot com os três, espere
+**um minuto** antes de tocar: no começo pode haver um ou outro estalo.
+
 ## Se algo não funcionar
 
 | o que acontece | o que fazer |
@@ -117,10 +149,18 @@ Funciona como no Oram, com estas diferenças:
 - **Vindo do Oram**: copie à mão só os dados (ROMs, `roland-xv/`, snapshots, SoundFonts) e **não restaure a configuração
   do Oram**: ela quebra a imagem nova.  Depois, rode a atualização pelo menu.  Os snapshots do Oram ficaram no banco
   **001-Oram**.
-- **Faltam no Vangelis** alguns sons que os snapshots do Oram usam: o engine ZynChorus (008), o sfz StereoRhodes (009) e o
-  piano Salamander com o nome antigo (016, 018, 019).  As suas SoundFonts `Fantasia.sf2` (015),
-  `Red-PD-Analog Pad.sf2` (016, 018, 019) e `MS50-Ensemble.sf2` (017) não estão no cartão: copie-as para
-  `/zynthian/zynthian-my-data/soundfonts/sf2/`.  A `SoltonMS50_Ensemble_Igreja35.sf2` já está lá desde 2026-12-19.
+- **As suas SoundFonts e o Virtual JV** foram copiados do cartão do Oram em 2026-12-19.  Onde ficam e como repor:
+  *SoundFonts e Virtual JV*, abaixo.
+- **O que ainda falta** nos snapshots do banco 001-Oram:
+
+  | snapshot | o que fica mudo | o que fazer |
+  |---|---|---|
+  | 008 | o efeito ZynChorus, que não existe no Vangelis | escolher outro chorus |
+  | 009 | o piano elétrico StereoRhodes | escolher outro |
+  | 014 | a bateria Salamander Drumkit | instalar em *Library > Packages*, no webconf, ou escolher outra |
+  | 016, 018, 019 | o piano: no Vangelis ele se chama *Zynthian Salamander Grand* | escolher esse na lista *Pianos* e gravar |
+  | 017 | a `MS50-Ensemble.sf2`, que já não estava no cartão do Oram; toca no lugar um som da SoundFont padrão | escolher uma das *SoltonMS50* e gravar |
+  | 020 | o timbre é da placa SRX-10, e o snapshot foi gravado com outras duas placas nos slots | escolher o timbre de novo e gravar |
 - **Trocar de snapshot** deixa o XV-3080 mudo por uns 6 s (no Oram, 5).  Ao vivo, prefira ZS3 ainda mais.
 - **Com outro instrumento tocando junto** (FluidSynth), pode haver um estalo curto a cada uns 10 minutos.  No Oram, nenhum.
 - **MIDI Learn**: depois de aprender, gire o botão **de ponta a ponta** uma vez.  O Zynthian precisa disso para saber que tipo
