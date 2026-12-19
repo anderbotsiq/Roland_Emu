@@ -2,8 +2,8 @@
 
 Para quem vai tocar.  As medições e os detalhes técnicos estão em [zynthian.md](zynthian.md).
 
-Feito e testado num Zynthian Oram (`oram-2601.1`) com Raspberry Pi 5, só com a tela de toque.  Precisa das suas ROMs do
-XV-3080: nenhuma vem no projeto.
+Feito e testado num Zynthian Oram (`oram-2601.1`) com Raspberry Pi 5, só com a tela de toque, e depois no Vangelis
+(`vangelis-2612.2`, veja [abaixo](#zynthian-vangelis)).  Precisa das suas ROMs do XV-3080: nenhuma vem no projeto.
 
 ## Tocar
 
@@ -26,10 +26,10 @@ As páginas são *Principal*, *Timbre*, *Expressão*, *Sistema*, *Expansões* e 
 
 ## Trocar de som ao vivo
 
-| jeito | o som para? |
-|---|---|
-| ZS3 (cenas dentro do mesmo snapshot), ou outro timbre da lista | não, ou no máximo 0,15 s |
-| outro snapshot | sim, uns 5 segundos |
+| jeito | o som para? (Oram) | (Vangelis) |
+|---|---|---|
+| ZS3 (cenas dentro do mesmo snapshot), ou outro timbre da lista | não, ou no máximo 0,15 s | no máximo 0,26 s |
+| outro snapshot | sim, uns 5 segundos | sim, uns 6 segundos |
 
 Ao vivo, prefira ZS3.  Trocas de timbre muito seguidas podem dar um estalo curto.
 
@@ -82,7 +82,8 @@ Zynthian:
 Leva uns 8 minutos quando há novidade e reinicia a interface no fim.  Sem novidade, não muda nada.  Antes de trocar
 qualquer coisa, guarda a versão anterior em `/root/backup-roland-xv`.
 
-**Atualização do Zynthian** (*Admin > Update Software*): testada em 2026-12-15, não mexe no XV-3080.  Se depois dela
+**Atualização do Zynthian** (*Admin > Update Software*): testada em 2026-12-15 no Oram e em 2026-12-18 no Vangelis, não
+mexe no XV-3080.  Na tela, o item só aparece quando há versão nova; no webconf, *Software Update* roda sempre.  Se depois dela
 ele não aparecer ou não abrir, rode o `install.sh` de novo.
 
 Depois de gravar patches USER, para os nomes novos entrarem na lista do Zynthian:
@@ -107,3 +108,24 @@ Para desinstalar, deixando as ROMs e a memória da XV:
 | o Zynthian para de ligar instrumentos novos, ou a tela fica preta ao reiniciar a interface | desligue e ligue o aparelho; já aconteceu depois da queda de um teclado Bluetooth |
 | um timbre de placa SRX fica mudo | espere a troca de placa (uns 5 s); veja na página **Expansões** se a placa está num slot |
 | o XV-3080 sumiu da lista | no webconf, *Software > Engines*, veja se ele está ligado; se não estiver lá, rode o `install.sh` de novo |
+| tudo toca duas oitavas acima ou abaixo | é o *Global Transpose* do Zynthian (*Admin*, parte *MIDI*), não o XV-3080; deixe em 0 |
+
+## Zynthian Vangelis
+
+Funciona como no Oram, com estas diferenças:
+
+- **Vindo do Oram**: copie à mão só os dados (ROMs, `roland-xv/`, snapshots, SoundFonts) e **não restaure a configuração
+  do Oram**: ela quebra a imagem nova.  Depois, rode a atualização pelo menu.  Os snapshots do Oram ficaram no banco
+  **001-Oram**.
+- **Faltam no Vangelis** alguns sons que os snapshots do Oram usam: o engine ZynChorus (008), o sfz StereoRhodes (009) e o
+  piano Salamander com o nome antigo (016, 018, 019).  As suas SoundFonts `Fantasia.sf2`, `MS50-Ensemble.sf2`,
+  `Red-PD-Analog Pad.sf2` e `SoltonMS50_Ensemble_Igreja35.sf2` não estão no cartão: copie-as para
+  `/zynthian/zynthian-my-data/soundfonts/sf2/`.
+- **Trocar de snapshot** deixa o XV-3080 mudo por uns 6 s (no Oram, 5).  Ao vivo, prefira ZS3 ainda mais.
+- **Com outro instrumento tocando junto** (FluidSynth), pode haver um estalo curto a cada uns 10 minutos.  No Oram, nenhum.
+- **MIDI Learn**: depois de aprender, gire o botão **de ponta a ponta** uma vez.  O Zynthian precisa disso para saber que tipo
+  de botão é; num giro pequeno perto do começo, o controle não se mexe.  *Global learn...* vale sempre; *Chain learn...* só
+  com a chain do XV-3080 escolhida.
+- **Painel VNC e Panic**: um toque abre o painel, o seguinte fecha.  Precisa da versão do plugin de 2026-12-18 ou mais nova;
+  antes dela, no Vangelis, o toque não fazia nada.
+- A senha do root é a padrão do Zynthian, `opensynth`, até você trocar.

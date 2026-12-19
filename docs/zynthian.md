@@ -45,7 +45,8 @@ relê o catálogo quando a data do arquivo muda.  Um `lv2:InstrumentPlugin` cai 
 - antes delas, todo MIDI Synth ganha uma página "MIDI Controllers" só com a roda de modulação.  Vem do código do
   zynthian-ui e não dá para tirar pelo plugin;
 - `lv2:scalePoint` (dois ou mais) vira lista com nomes; `lv2:toggled` vira off/on; `lv2:integer` anda de um em um;
-  `pprop:trigger` é botão momentâneo; `pprop:notOnGUI` esconde a porta;
+  `pprop:trigger` é botão momentâneo (no Vangelis não funciona: Panic e Painel VNC usam dois scalePoints, veja "Zynthian
+  Vangelis"); `pprop:notOnGUI` esconde a porta;
 - os nomes dos scalePoints são ordenados pelo valor.
 
 **Presets**: bancos `pset:Bank` com `rdfs:label` e presets ligados por `pset:bank`.  Bancos e presets aparecem em ordem
@@ -694,3 +695,108 @@ chrt -f 65 build-pgo/scemu-bench /zynthian/zynthian-my-data/files/roland-xv/xv30
 
 O primeiro lista os timbres de uma placa (tipo, placa, nome da placa, número, MSB, LSB, programa, nome do timbre).  O segundo
 toca a música pesada com as duas placas nos slots.
+
+## Zynthian Vangelis (cartão novo, testado em 2026-12-18 e 19)
+
+O mesmo Pi 5, com a imagem oficial do Vangelis num cartão novo.  O cartão do Oram ficou guardado, sem mudança.
+
+### O aparelho
+
+| item | valor |
+|---|---|
+| imagem | oficial estável de 2026-10-15, num SanDisk de 128 GB; mesmo nome (`zynthian`) e mesmo IP |
+| Zynthian | `vangelis-2612.2` (ui e webconf `2612.1`); receitas até `20261111.1` |
+| sistema | Debian 13, kernel 6.18, Python 3.13, gcc 14, **sem `ld.gold`** |
+| áudio | JACK em `hw:DAC` (*Custom device* na página de áudio do webconf), 48000 Hz, 128 amostras |
+| senha do root | a padrão, `opensynth` |
+
+### A passagem do Oram
+
+A regra da equipe do Zynthian foi seguida: **os dados copiados à mão, a configuração do Oram não restaurada** (ela quebra a
+imagem nova), e a atualização rodada depois.
+
+- **Copiados do backup** (`XV3080-2026-12-15`, sem mudar o original): as ROMs e as 10 placas SRX (13 arquivos, conferidos
+  pelo SHA-256), `nvram.bin`, `placas.conf`, `painel.conf` e os 19 snapshots do Oram, num banco próprio, **`001-Oram`**.
+- **A atualização** pelo terminal precisa do mesmo `PATH` do menu, com `/zynthian/zynthian-sys/sbin`.  Sem ele, a primeira
+  receita para em `generate_lv2_presets_hydrogen2fabla.py: command not found`, antes de mudar qualquer coisa.  Com ele
+  entraram as receitas `20261016.1`, `20261028.1` e `20261111.1`.
+- **Os snapshots do Oram abrem**, com estas faltas, que não são do XV-3080:
+
+| snapshot | falta |
+|---|---|
+| 008 (Drone) | o engine JV/ZynChorus, que não existe no Vangelis |
+| 009 (Zynesthesia) | o sfz StereoRhodes |
+| 016, 018, 019 | o piano Salamander, que no Vangelis tem outro nome |
+| 015 a 019 e o `last_state` | SoundFonts do usuário que não estão no cartão nem no backup: `Fantasia.sf2`, `MS50-Ensemble.sf2`, `Red-PD-Analog Pad.sf2` e `SoltonMS50_Ensemble_Igreja35.sf2` (só este está no PC) |
+
+- **Duas oitavas acima**: o `last_state` do Oram tem *Global Transpose* +24 (`midi_transpose`), uma opção do Zynthian.  O
+  plugin toca a nota 60 como C4 (teste l).
+
+### O que mudou no código
+
+| mudança | por quê | commit |
+|---|---|---|
+| `build_pgo.sh` usa o gold só se ele existir | o gcc 14 do Debian 13 não tem `ld.gold` | `24f3c35` |
+| `install.sh` baixa os submódulos dos submódulos | o checkout novo não os tinha | `24f3c35` |
+| as portas de controle primeiro, no `.ttl` e no `panel.h` | o Vangelis numera os parâmetros das placas (`patch:writable`) a partir do número de controles (commit `05f71cc5` do zynthian-ui).  Com outras portas antes, Slot E e Slot F tomavam os números de Program e Painel VNC, que sumiam das páginas | `81fc107` |
+| `build_pgo.sh` compila a `scemu-bench` de novo no fim | a que conta o perfil ficava no lugar, 5 vezes mais lenta | `33dca8d` |
+| Panic e Painel VNC viram botões de dois estados | abaixo | `999c130` |
+
+**Panic e Painel VNC**: eram `pprop:trigger`, com um rótulo só.  O Vangelis faz desse controle um de mínimo igual ao máximo
+(1), e o toque não mandava nada: o Zynthian só manda um valor que mudou.  Agora são dois `lv2:scalePoint`, os dois "trig",
+como o Zynthian mostra um trigger.  O plugin age na subida para 1, põe a porta de volta em 0 e pede à janela do plugin que
+diga isso ao Zynthian.  O `jalv` do Zynthian não imprime uma linha igual à anterior, e um segundo 0 do mesmo botão se
+perderia.  Por isso a janela devolve 0 e 0,000001, alternados; os dois contam como solto.  Resultado: um toque abre o
+painel, o seguinte fecha; Panic age a cada toque.
+
+**Oram**: o código continua o mesmo para os dois; o Oram faz de dois rótulos um controle liga/desliga, como o Vangelis.  O
+cartão do Oram não foi ligado para conferir.
+
+### Os testes
+
+Os mesmos critérios das fases do Oram.
+
+| teste | Oram | Vangelis | |
+|---|---|---|---|
+| a) bancada, 16 partes, 10 min | 40,5% e 37,7%; 99,9% dos blocos até 1672 µs; pior 2616 µs; 0 atrasados | 40,0% e 37,3%; 1728 µs; pior 2306 µs; 0 de 225000 | ok |
+| a) os 4 conjuntos pesados, 1 min cada | 0 atrasados | 0, 1, 2 e 0 atrasados; pior bloco 2201 a 3118 µs | ok |
+| b) plugin 10 min pesado | 2 xruns no 1º acorde, 0 depois; 40,9% e 37,9%; 62 °C | 1 no 1º acorde, 0 depois; 41,0% e 37,9%; 62 °C, sem throttling | ok |
+| c) XV + FluidSynth 10 min | 0 | **1 bloco atrasado** em cada uma de duas rodadas (aos 3,5 s e aos 260 s); 43,4% e 40,2% | limite aceito |
+| d) 32 trocas de timbre | 1 | 0 a 2 por rodada, uns 1 em 32 | ok |
+| e) igual ao Oram, bit a bit | — | 13 de 13 casos | ok |
+| f) memória USER e estado | sobrevivem | um patch USER renomeado por SysEx sobrevive a fechar e abrir; timbre, Cutoff e slots voltam (m) | ok |
+| g) troca de snapshot | 4,7 a 4,9 s, sem placas | 5,6 a 6,0 s com duas placas, 5,3 a 5,7 s sem; 1 a 3 xruns por troca | mais lento |
+| g) ZS3 com troca de timbre | até 0,15 s; 3 xruns em 10 | 0,05 a 0,26 s; 6 xruns em 10 | mais lento |
+| h) 3650 timbres e as 6 páginas | ok | ok | ok |
+| i) placa pela página | 3,1 a 3,6 s até soar | `placas.conf` escrito 4,6 a 4,7 s depois do giro; 0 xruns em 5 trocas; FluidSynth sem buracos | ok |
+| i) placa pela lista | ok | 5,0 s; 1 xrun de 0,1 ms | ok |
+| i) slots no snapshot | guardados e voltam | guardados e voltam | ok |
+| j) Painel VNC: abrir, editar, fechar | ok | ok, depois da correção dos botões; INC no painel e o Program do Zynthian acompanha | ok |
+| j) 5 min aberto e parado | 0 xruns | 0 xruns; 61 °C | ok |
+| k) MIDI learn com o botão do teclado | ok | botão do SMK-37 Pro (canal 6, CC 50) no Cutoff, por *Global learn*: −64 a 63 | ok |
+| l) nota 60 = C4 | ok | 261 a 262 Hz em 7 timbres (PR, GM e 3 placas) | ok |
+| m) 3 reinícios da interface e 1 do aparelho | voltam | voltam as chains, o timbre, Cutoff, slots e o som; a edição não gravada do painel não volta, como na máquina | ok |
+| n) estresse 30 min | 1 xrun (corrigido depois); 39% e 37%; 63 °C | 1 xrun de 0,16 ms; 40,5% e 37,7%; 66 °C, sem throttling | limite de c) |
+| o) atualização pelo menu | não apaga o XV-3080 | não apaga: os 42 arquivos do XV iguais, o XV segue no catálogo (1333 motores), volta tocando 6 s depois | ok |
+
+- **c)** O bloco atrasado foi o mesmo nas duas rodadas, um em 10 minutos, com o FluidSynth tocando junto.  No Oram, 0.  Aceito como
+  limite do Vangelis.
+- **g)** A porta nova do `jalv` aparece aos 0,83 s; o resto é o plugin abrindo e aquecendo.  No Oram a medida foi pela tela,
+  antes das placas.
+- **O teste dos controles** (`test_controls.py`) passa inteiro com as placas do usuário nos slots (E = 9, F = 8), e também
+  com 6 e 3.  Com 12 e 2, ou com os slots vazios, o caso "reverb 0" da Performance PR-A 001 dá 8,7 dB de diferença, contra
+  10 pedidos.  O resultado é sempre o mesmo em cada caso: depende das placas, e não da mudança dos botões.
+- **k)** Pelo toque: segurar o controle 1 s, *Global learn...*, girar o botão.  O Zynthian adivinha antes se o botão é absoluto
+  ou relativo, e com os valores 0 a 24, 55 a 73 e 122 a 127 ainda não sabe: um giro pequeno perto do começo aprende o botão
+  mas não move nada.  Um giro inteiro resolve.  Medido depois, com o mesmo CC pela entrada do teclado: CC 0, 64 e 127 dão
+  Cutoff −64, 0 e 63, e com −64 a parte do som acima de 2 kHz cai 20 a 34 dB, conforme o timbre.  O botão aprendido
+  sobrevive a reiniciar a interface.
+- **n)** As falhas de uns 50 ms caem no começo e no fim de cada música: são o tocador de teste entrando e saindo do JACK,
+  como no Oram.  Durante a música houve 1, de 0,16 ms, aos 2min12s da primeira; é do tamanho do limite aceito em c).  O som
+  foi gravado os 30 minutos, sem buraco dentro das músicas.  Memória do `jalv` com a janela já aberta uma vez: de 390 a 410
+  MB.
+- **o)** Sem versão nova, o item *Update Software* some do menu *Admin* da tela (só aparece com o ↻ na barra).  Rodou o mesmo
+  script pelo menu do webconf (*Software Update*, em `/sw-update`): 35 s, nenhuma receita nova, o catálogo refeito e a
+  interface reiniciada.  Comparado com a cópia de antes (`/root/backup-roland-xv/2026-12-18/antes-do-teste-o`): 42 de 42
+  arquivos iguais (o bundle, os presets e `roland-xv/`), o XV na mesma linha do catálogo, mesmo timbre, Cutoff e slots, e
+  o som.  Depois, o `install.sh` disse "Já instalado e em dia".
