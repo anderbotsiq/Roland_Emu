@@ -796,7 +796,7 @@ Os mesmos critérios das fases do Oram.
 | a) bancada, 16 partes, 10 min | 40,5% e 37,7%; 99,9% dos blocos até 1672 µs; pior 2616 µs; 0 atrasados | 40,0% e 37,3%; 1728 µs; pior 2306 µs; 0 de 225000 | ok |
 | a) os 4 conjuntos pesados, 1 min cada | 0 atrasados | 0, 1, 2 e 0 atrasados; pior bloco 2201 a 3118 µs | ok |
 | b) plugin 10 min pesado | 2 xruns no 1º acorde, 0 depois; 40,9% e 37,9%; 62 °C | 1 no 1º acorde, 0 depois; 41,0% e 37,9%; 62 °C, sem throttling | ok |
-| c) XV + FluidSynth 10 min | 0 | **1 bloco atrasado** em cada uma de duas rodadas (aos 3,5 s e aos 260 s); 43,4% e 40,2% | limite aceito |
+| c) XV + FluidSynth 10 min | 0 | **1 bloco atrasado** em cada uma de duas rodadas (aos 3,5 s e aos 260 s); 43,4% e 40,2% | causa achada em 2026-12-19, veja "Os atrasos do teste c)" |
 | d) 32 trocas de timbre | 1 | 0 a 2 por rodada, uns 1 em 32 | ok |
 | e) igual ao Oram, bit a bit | — | 13 de 13 casos | ok |
 | f) memória USER e estado | sobrevivem | um patch USER renomeado por SysEx sobrevive a fechar e abrir; timbre, Cutoff e slots voltam (m) | ok |
@@ -814,8 +814,8 @@ Os mesmos critérios das fases do Oram.
 | n) estresse 30 min | 1 xrun (corrigido depois); 39% e 37%; 63 °C | 1 xrun de 0,16 ms; 40,5% e 37,7%; 66 °C, sem throttling | limite de c) |
 | o) atualização pelo menu | não apaga o XV-3080 | não apaga: os 42 arquivos do XV iguais, o XV segue no catálogo (1333 motores), volta tocando 6 s depois | ok |
 
-- **c)** O bloco atrasado foi o mesmo nas duas rodadas, um em 10 minutos, com o FluidSynth tocando junto.  No Oram, 0.  Aceito como
-  limite do Vangelis.
+- **c)** Um bloco atrasado em cada uma das duas rodadas, com o FluidSynth tocando junto.  No Oram, 0.  Investigado em
+  2026-12-19: "Os atrasos do teste c)", no fim.
 - **g)** A porta nova do `jalv` aparece aos 0,83 s; o resto é o plugin abrindo e aquecendo.  No Oram a medida foi pela tela,
   antes das placas.
 - **O teste dos controles** (`test_controls.py`) passa inteiro com as placas do usuário nos slots (E = 9, F = 8), e também
@@ -827,7 +827,7 @@ Os mesmos critérios das fases do Oram.
   Cutoff −64, 0 e 63, e com −64 a parte do som acima de 2 kHz cai 20 a 34 dB, conforme o timbre.  O botão aprendido
   sobrevive a reiniciar a interface.
 - **n)** As falhas de uns 50 ms caem no começo e no fim de cada música: são o tocador de teste entrando e saindo do JACK,
-  como no Oram.  Durante a música houve 1, de 0,16 ms, aos 2min12s da primeira; é do tamanho do limite aceito em c).  O som
+  como no Oram.  Durante a música houve 1, de 0,16 ms, aos 2min12s da primeira; a causa deste não foi vista na hora.  O som
   foi gravado os 30 minutos, sem buraco dentro das músicas.  Memória do `jalv` com a janela já aberta uma vez: de 390 a 410
   MB.
 - **o)** Sem versão nova, o item *Update Software* some do menu *Admin* da tela (só aparece com o ↻ na barra).  Rodou o mesmo
@@ -835,3 +835,36 @@ Os mesmos critérios das fases do Oram.
   interface reiniciada.  Comparado com a cópia de antes (`/root/backup-roland-xv/2026-12-18/antes-do-teste-o`): 42 de 42
   arquivos iguais (o bundle, os presets e `roland-xv/`), o XV na mesma linha do catálogo, mesmo timbre, Cutoff e slots, e
   o som.  Depois, o `install.sh` disse "Já instalado e em dia".
+
+### Os atrasos do teste c): o que os causa (2026-12-19)
+
+Medido com o rastro do próprio kernel (`/sys/kernel/tracing`: `compaction`, `sched_switch`) ao lado dos atrasos.  São três coisas:
+
+**1. A arrumação da memória pelo Linux (`kcompactd`).**  É a que estala numa carga comum.  Depois que muita coisa é lida do
+cartão (abrir um snapshot, uma SoundFont), o kernel junta os pedaços livres da memória de tempos em tempos (a cada 33 s, nestas
+medidas), e quem usa uma página que está mudando de lugar espera.  Uma passada durou até 28 ms; um buffer de 128 dura 2,7 ms.
+Com `vm.compaction_proactiveness` em 20 (como vem) e em 0, alternados, três rodadas de cada:
+
+| teste | em 20 | em 0 |
+|---|---|---|
+| `scemu-bench`, 127 vozes, 75 s, logo depois de abrir | 3, 4 e 3 atrasos, o pior de 22 ms; 9 dos 10 na hora de uma arrumação | 0, 0 e 0 |
+| o XV-3080 do próprio Zynthian, acordes de 10 notas, 75 s | 1, 2 e 2 xruns, o pior de 10 ms; todos na hora de uma arrumação | 0, 0 e 0 |
+| o mesmo com buffer de 256 (`jack_bufsize`) | 1, 0 e 1 xruns, o pior de 6,7 ms | 0 (uma rodada, com as consultas de 2.) |
+
+**O buffer de 256 não resolve**: a arrumação dura mais do que ele.
+
+**2. A consulta de atualizações do Zynthian.**  Uma vez por hora, contada da partida, e ao abrir o menu *Admin*, o zynthian-ui
+roda o `git` nos cinco repositórios dele, por uns 2,3 s (`check_for_updates`; o código do Oram também tem).  O atraso aos 260 s
+de 2026-12-18 foi no meio de uma: o registro de processos mostra o `git-remote-http` naquele segundo.  Provocada de propósito,
+com 127 vozes e o FluidSynth, dá de 23 a 41 atrasos por consulta; com buffer de 256, menos, mas ainda dá.  No XV-3080 do
+próprio Zynthian, com acordes de 10 notas, 8 consultas não deram nenhum xrun.  Não há ajuste para desligá-la.
+
+**3. Falta de folga no pior caso.**  O teste c) de novo, 10 min com 127 vozes e o FluidSynth, agora com a arrumação desligada: nos
+492 s antes das consultas, 7 atrasos, todos pequenos (o pior de 2,83 ms para um prazo de 2,67).  Com ela ligada, em 292 s,
+foram 15, um deles de 104 ms.
+
+O atraso aos 3,5 s de 2026-12-18 caiu no começo da música; a causa exata dele não foi vista.
+
+**Estado:** nada foi mudado no aparelho; o valor está em 20.  O remédio para 1. é uma linha num arquivo próprio,
+`/etc/sysctl.d/90-roland-xv.conf`, com `vm.compaction_proactiveness = 0`.  Não é arquivo do Zynthian.  Espera a decisão do
+Anderson.
