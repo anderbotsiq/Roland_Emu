@@ -169,9 +169,9 @@ Funciona como no Oram, com estas diferenças:
   depois falham até reiniciar a interface (*Admin > Restart UI*).
 - **Não abra o 020 original**: ele põe o *Global Transpose* em +24, duas oitavas acima em tudo.
 - **Trocar de snapshot** deixa o XV-3080 mudo por uns 6 s (no Oram, 5).  Ao vivo, prefira ZS3 ainda mais.
-- **Um estalo curto de vez em quando**, mais nos primeiros minutos depois de abrir um snapshot: é o Linux arrumando a memória.
-  Aumentar o buffer para 256 não resolve.  Há um ajuste que resolve (veja [zynthian.md](zynthian.md), "Os atrasos do teste c)"),
-  ainda não aplicado.
+- **Estalos curtos nos primeiros minutos depois de abrir um snapshot**: era o Linux arrumando a memória.  Resolvido em
+  2026-12-20 por um ajuste no aparelho, o arquivo `/etc/sysctl.d/90-roland-xv.conf` (veja [zynthian.md](zynthian.md), "Os
+  atrasos do teste c)").  Se os estalos voltarem depois de uma atualização ou num cartão novo, confira se esse arquivo existe.
 - **Não abra o menu *Admin* enquanto toca algo pesado**: ao abrir, o Zynthian procura atualizações na internet por uns 2
   segundos e pode estalar.  Ele também faz isso sozinho uma vez por hora.
 - **MIDI Learn**: depois de aprender, gire o botão **de ponta a ponta** uma vez.  O Zynthian precisa disso para saber que tipo

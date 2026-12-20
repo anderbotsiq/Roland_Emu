@@ -865,6 +865,8 @@ foram 15, um deles de 104 ms.
 
 O atraso aos 3,5 s de 2026-12-18 caiu no começo da música; a causa exata dele não foi vista.
 
-**Estado:** nada foi mudado no aparelho; o valor está em 20.  O remédio para 1. é uma linha num arquivo próprio,
-`/etc/sysctl.d/90-roland-xv.conf`, com `vm.compaction_proactiveness = 0`.  Não é arquivo do Zynthian.  Espera a decisão do
-Anderson.
+**Estado: aplicado em 2026-12-20**, com o sim do Anderson.  O remédio para 1. é um arquivo próprio,
+`/etc/sysctl.d/90-roland-xv.conf`, com `vm.compaction_proactiveness = 0`; não é arquivo do Zynthian.  Depois de reiniciar o
+aparelho o valor ficou em 0, e o XV-3080 do próprio Zynthian, tocado logo depois de abrir (75 s, 75 s e 240 s, acordes de 10
+notas), não deu nenhum xrun nem houve arrumação.  Falta ver se uma atualização do Zynthian o mantém, e o uso por muitas horas
+seguidas.  Num cartão novo é preciso criá-lo de novo.  Para desfazer: apagar o arquivo e reiniciar.
