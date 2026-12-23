@@ -76,7 +76,8 @@ No **Main Menu**, o botão **Setlist** fica no lugar do *MIDI Player*.  (O MIDI 
 *Start MIDI Recording*.)
 
 - **Tocar**: um toque num quadro escolhe o som.  O que você está segurando, com a tecla ou com o pedal, continua no som
-  anterior até soltar; a próxima tecla já sai no novo.  Enquanto o anterior ainda soa, aparece *Ainda soando*.
+  anterior até soltar; a próxima tecla já sai no novo.  Enquanto o anterior ainda soa, aparece embaixo, à esquerda, *Ainda
+  soando* e o nome dele.  Um nome que não cabe no lugar termina em reticências (…), aqui e nos quadros.
 - **Páginas**: as setas da tela trocam de página.  Todos os sons de uma página são carregados quando ela abre, e nesse momento
   há silêncio: 2 a 8 segundos, ou 20 a 30 quando havia outra coisa aberta no lugar do Setlist.  Troque de página entre uma
   música e outra.

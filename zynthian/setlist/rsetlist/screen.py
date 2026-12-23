@@ -524,7 +524,7 @@ class zynthian_gui_setlist(zynthian_gui_base):
     def edit(self):
         self.draft = data.copy_of(self.setlists)
         self.cursor = None
-        self.say("Modo edição", "toque um quadro para mudar, ou um vazio para pôr um som", secs=6)
+        self.say("Modo edição", "toque um quadro para mudar ou pôr um som", secs=6)
 
     def save(self):
         try:
@@ -840,7 +840,7 @@ class zynthian_gui_setlist(zynthian_gui_base):
 
     def ask_page_away(self):
         if len(self.pages) == 1:
-            self.say("É a única página do banco", "crie outra antes de apagar esta")
+            self.say("É a única página", "crie outra no banco antes de apagar esta")
             return
         self.sure("Apagar a página \"%s\"?" % self.here["nome"], "Sim, apagar", self.page_away)
 

@@ -930,6 +930,10 @@ Com buffer de 256 em vez de 128, antes do cache, a mesma música deu 0 e 1 falha
 
 - **a) A tela**: foto da tela ao lado da simulação aprovada, com o mesmo quadro escolhido: 1,0% de pixels diferentes na grade, no
   texto dos três timbres substituídos.  A comparação é da página 1; a página 2 e o modo Editar foram conferidos a olho.
+  Depois, a pedido do Anderson, as letras aumentaram (versão "Letras maiores" da simulação).  Desenhadas com os mesmos nomes da
+  simulação, as páginas 1 e 2 diferem dela só na borda das letras (0,09% dos pixels com diferença grande, fora o canto do botão
+  *Simular pedal*, que só existe na simulação).  O modo Editar usa os mesmos tamanhos; onde a simulação não o mostra, a
+  conferência foi a olho.  O teste c) foi repetido com a tela nova: os nove casos certos, 0 falhas com troca e 1 sem troca.
 - **b) O Main Menu**: *Setlist* no lugar do *MIDI Player*, com ícone no mesmo traço; abre, e a casa volta ao Main Menu.
 - **c) Sem corte** (`nocut.py`): acorde preso no som A, toque de dedo no quadro B, acorde novo.  Nove casos: XV→XV com tecla e com
   pedal, XV→JV, SF2→XV, SF2→SF2, camada→XV, split→JV, JV→camada, SFZ→SF2.  Em todos: nada enviado a ninguém na hora da troca,
@@ -961,8 +965,22 @@ por cima, pedal, uma troca a cada 8 s.  "Pesado": acordes de 8 notas e mais 6, u
 
 Com 128, que é o do Zynthian, **o pedido de 0 falhas em 10 minutos não é cumprido**.  Os atrasos foram de 85 a 197 µs num bloco de
 2667 µs, todos a mais de 2 s de uma troca.  Com 256 é cumprido, ao custo de uns 3 a 5 ms a mais entre a tecla e o som (calculado, não
-medido).  A escolha é do Anderson; ficou em 128.  Temperatura de 62 a 68 °C, sem redução de velocidade; processador: XV-3080
+medido).  O Anderson escolheu ficar em 128: o atraso atrapalha tocar piano.  Temperatura de 62 a 68 °C, sem redução de velocidade; processador: XV-3080
 47%, cada Virtual JV 25%.
+
+**A tentativa de reduzir as falhas com 128** (2026-12-23, uma hora, sem resultado; nada ficou no aparelho).  Sondas no JACK medem
+em que ponto dos 2667 µs do bloco cada motor termina.  Música "pesada", duas rodadas de 55 s cada:
+
+| versão | falhas | blocos em que o XV-3080 passou de 2300 µs |
+|---|---|---|
+| como está | 0 e 3 | 4 e 9 |
+| plugin que refaz só a parte do programa de efeitos que mudou | 0 e 3 | 9 e 11 |
+| a interface fora dos núcleos 2 e 3 | 6 e 1 | 9 e 6 |
+
+- Em todos os piores blocos examinados quem atrasa é o XV-3080; o Virtual JV mais lento quase nunca passou de 2000 µs.
+- Muitos deles caem nos milissegundos em que os efeitos trocam; outros, em acordes sem troca de efeito.
+- O plugin novo dava o mesmo WAV, byte a byte, e na bancada gastava menos da metade do tempo extra com o programa de efeitos.
+  Tocando, não fez diferença: a causa principal é outra, e não foi achada.  A mudança não entrou no código.
 
 **Sons errados, em silêncio** (corrigido).  Num XV-3080 recém-aberto, o Setlist mandava as placas e os timbres antes de a máquina
 do plugin terminar de iniciar, e eles se perdiam: ou a página não carregava, ou carregava com timbres errados sem aviso.  O
