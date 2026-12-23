@@ -870,3 +870,113 @@ O atraso aos 3,5 s de 2026-12-18 caiu no começo da música; a causa exata dele 
 aparelho o valor ficou em 0, e o XV-3080 do próprio Zynthian, tocado logo depois de abrir (75 s, 75 s e 240 s, acordes de 10
 notas), não deu nenhum xrun nem houve arrumação.  Falta ver se uma atualização do Zynthian o mantém, e o uso por muitas horas
 seguidas.  Num cartão novo é preciso criá-lo de novo.  Para desfazer: apagar o arquivo e reiniciar.
+
+
+## Setlist: 16 sons por página, troca sem corte (feito em 2026-12-23, no Vangelis)
+
+O uso está no [guia](zynthian-guia.md#setlist-páginas-de-16-sons-com-troca-sem-corte).  O código está em `zynthian/setlist`.
+
+### Como entra sem mudar o Zynthian
+
+Ao iniciar, antes de montar as telas, o zynthian-ui importa todo módulo que está em `zyngine/ctrldev_user`, a pasta dos drivers
+de controladores do usuário, que aponta para `zynthian-my-data/ctrldev`.  `roland_setlist.py` está lá e não controla nada
+(`dev_ids = []`): acrescenta a tela `setlist` e troca o botão *MIDI Player* do Main Menu.  Nenhum arquivo do Zynthian é editado,
+então não há patch para reaplicar.
+
+- O link `ctrldev_user` some numa atualização (`git clean`).  Um drop-in do systemd,
+  `/etc/systemd/system/zynthian.service.d/roland-setlist.conf`, o refaz a cada partida da interface (`link.sh`).
+- `fits.py` lê o código do Zynthian, sem executar, e confere se tudo o que o Setlist usa ainda existe.  Rodam-no o instalador e
+  o próprio carregador.  Se algo falta, o Setlist não entra, o motivo vai para o log, e o Zynthian abre como sempre.
+- O MIDI Player não tinha outro caminho pela tela de toque.  Ele abre segurando o dedo no botão *Start MIDI Recording*.
+
+### O caminho das notas
+
+```
+teclado > setlist.c (cliente JACK "Setlist") > entradas 22 e 23 do roteador do Zynthian > chains do Setlist
+```
+
+- As chains do Setlist (nome começando com ♪) não ouvem o teclado diretamente: só as entradas 22 (XV-3080) e 23 (os outros,
+  um canal por som).
+- `setlist.c` guarda onde cada tecla foi apertada e onde cada pedal (64, 66, 67, 69) foi abaixado, e é lá que os solta.  Trocar
+  de quadro não manda nada a ninguém: só muda o destino da próxima tecla.
+- Todos os timbres do XV-3080 de uma página são partes de uma Performance (até 16) numa instância só.  Os outros motores têm
+  uma chain por som.  Uma página reaproveita as chains da anterior.
+- Uma parte soa como o mesmo timbre em modo Patch com nível 100, saída no próprio MFX e as três fontes de efeito (MFX, chorus,
+  reverb) na própria parte: correlação de 0,998 a 1,000 em 8 timbres; um deles saiu 5,4 dB acima dos outros.  As fontes são
+  uma só para a máquina, e por isso acompanham o quadro escolhido, trocadas só com o XV-3080 sem notas.
+
+### Os núcleos
+
+Com a página cheia (XV-3080, três Virtual JV, FluidSynth e Sfizz), acordes de 8 notas com pedal e mais 6 notas por cima davam de 0
+a 15 xruns em 14 s, sem nenhuma troca de quadro.  Trocar de quadro sem tocar: 0.  Um dos outros motores pegava o núcleo de uma
+das duas threads do XV-3080.  O Setlist agora dá ao XV-3080 os núcleos 2 e 3, e aos outros o 0 e o 1 (`_cores`): 0 xruns na mesma
+música.  Com mais de 6 outros motores, todos dividem os quatro.
+
+### As falhas de áudio, e o que as causava
+
+Medido na página cheia, com acordes de 8 notas, pedal, mais 6 notas por cima a cada 2 s e uma troca de quadro a cada 1,7 s: muito
+mais do que se toca.
+
+| causa | remédio | efeito |
+|---|---|---|
+| o primeiro uso de cada timbre e dos efeitos dele: o plugin traduz o código na hora | o Setlist toca cada timbre em silêncio, com o fader da chain em 0, enquanto o resto da página carrega (`_warm_up`) | 10 falhas na primeira passada por 10 quadros, antes; 2 depois |
+| a troca das fontes de efeito: o JIT recompila o programa a cada escrita.  Com as fontes paradas, 0 e 1 falha por minuto; trocando, 5, 9 e 10 | o plugin guarda os pedaços compilados e reusa o que volta (`xp_parts` em `src/dsp/xp.c`, só na máquina em dois núcleos) | ver os testes |
+| os outros motores no núcleo do XV-3080 | dois núcleos só para ele | acima |
+
+Com o cache de pedaços o som é idêntico: o mesmo `fx.mid` de 30 s, com 40 trocas de efeito, deu o mesmo arquivo WAV, byte a byte.
+Com buffer de 256 em vez de 128, antes do cache, a mesma música deu 0 e 1 falha.  Ficou em 128.
+
+### Os testes
+
+- **a) A tela**: foto da tela ao lado da simulação aprovada, com o mesmo quadro escolhido: 1,0% de pixels diferentes na grade, no
+  texto dos três timbres substituídos.  A comparação é da página 1; a página 2 e o modo Editar foram conferidos a olho.
+- **b) O Main Menu**: *Setlist* no lugar do *MIDI Player*, com ícone no mesmo traço; abre, e a casa volta ao Main Menu.
+- **c) Sem corte** (`nocut.py`): acorde preso no som A, toque de dedo no quadro B, acorde novo.  Nove casos: XV→XV com tecla e com
+  pedal, XV→JV, SF2→XV, SF2→SF2, camada→XV, split→JV, JV→camada, SFZ→SF2.  Em todos: nada enviado a ninguém na hora da troca,
+  0 ms de silêncio no som A, mesmo nível de quando não se troca (a menos da batida natural do timbre), e o acorde novo só no
+  som B.  0 xruns.
+- **d) Página cheia**: abaixo.
+- **e) Modo Editar**, por toques na tela: nome, volume, oitava, trocar o som, camada, split, ponto de divisão (− e última
+  tecla), mover, trocar, tirar; páginas e bancos criados, renomeados, movidos, apagados; Cancelar, Salvar, a pergunta ao sair
+  com mudanças, a recusa da terceira placa SRX.  Depois de reiniciar a interface, o arquivo é igual e a página volta sozinha.
+- **f) Atualização do Zynthian**: **não feito**: falta o sim do Anderson.  O que foi conferido: o instalador rodado de novo não muda nada,
+  o link apagado é refeito pelo drop-in, e, quando `fits.py` não achou uma função (por erro nele mesmo, já corrigido), o
+  instalador avisou, não forçou nada e deixou o que estava.
+- **g) O resto do Zynthian**: *Fechar o Setlist* trouxe de volta as quatro chains de antes; um snapshot do banco Oram abriu por cima, com o
+  misturador e a tela de ZS3 normais; o Setlist reabriu depois com os 15 sons nos níveis certos; os arquivos dos snapshots
+  ficaram iguais (SHA-256).  `git status` do zynthian-ui: só `?? zyngine/ctrldev_user`.
+
+**d) Página cheia, com troca de quadro**, biblioteca final (PGO), depois de carregar.  "Culto": acorde de três notas e baixo, melodia
+por cima, pedal, uma troca a cada 8 s.  "Pesado": acordes de 8 notas e mais 6, uma troca a cada 1,7 s.
+
+| buffer | música | tempo | trocas | falhas |
+|---|---|---|---|---|
+| 128 | culto, antes da compilação final | 10 min | 74 | 1 |
+| 128 | culto | 10 min | 74 | **5** |
+| 128 | culto, sem trocar de quadro | 7 min | 0 | 0 |
+| 128 | pesado, antes da compilação final | 3 × 55 s | 93 | 7, 9 e 6 |
+| 128 | pesado | 55 s | 31 | 3 |
+| 256 | culto | 10 min | 74 | **0** |
+| 256 | pesado | 55 s | 31 | 0 |
+
+Com 128, que é o do Zynthian, **o pedido de 0 falhas em 10 minutos não é cumprido**.  Os atrasos foram de 85 a 197 µs num bloco de
+2667 µs, todos a mais de 2 s de uma troca.  Com 256 é cumprido, ao custo de uns 3 a 5 ms a mais entre a tecla e o som (calculado, não
+medido).  A escolha é do Anderson; ficou em 128.  Temperatura de 62 a 68 °C, sem redução de velocidade; processador: XV-3080
+47%, cada Virtual JV 25%.
+
+**Sons errados, em silêncio** (corrigido).  Num XV-3080 recém-aberto, o Setlist mandava as placas e os timbres antes de a máquina
+do plugin terminar de iniciar, e eles se perdiam: ou a página não carregava, ou carregava com timbres errados sem aviso.  O
+plugin escreve `roland-xv3080: ready` quando está pronto; o Setlist agora espera essa linha (`hear_ready`).  Uma página que não
+carrega fica com o motivo na tela, em vermelho.
+
+Achado no caminho: o Virtual JV com um timbre de placa de expansão (*RD500: Soft Pad*), reaberto pelo próprio Zynthian ao
+iniciar, ficou mudo em todas as partidas, mesmo recebendo o timbre de novo.  Aberto depois, toca.  O Setlist refaz as chains
+do Virtual JV ao iniciar.  Num snapshot seu com esse tipo de timbre, isso pode acontecer fora do Setlist (não testado).
+
+| troca de página | tempo em silêncio |
+|---|---|
+| Culto Domingo → Ensaio Coral | 1,8 s |
+| Ensaio Coral → Culto Domingo | 7,5 s |
+| a primeira, com o que estava aberto antes | 29 s |
+| reabrir, depois de *Fechar o Setlist* ou de um snapshot | 19 a 22 s |
+| ao iniciar a interface, sozinha | 10 s depois da tela |
