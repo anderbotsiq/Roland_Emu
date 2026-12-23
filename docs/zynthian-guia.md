@@ -70,6 +70,49 @@ No VALUE, gire a rodinha do mouse.  Clicar nele abre a lista de favoritos; **EXI
 | um patch editado no painel | só até trocar de timbre; use **WRITE** para gravar num patch USER |
 | os patches USER e os ajustes do aparelho | na memória da XV, que é uma só para todos os snapshots |
 
+## Setlist: páginas de 16 sons, com troca sem corte
+
+No **Main Menu**, o botão **Setlist** fica no lugar do *MIDI Player*.  (O MIDI Player continua lá: **segure o dedo** no botão
+*Start MIDI Recording*.)
+
+- **Tocar**: um toque num quadro escolhe o som.  O que você está segurando, com a tecla ou com o pedal, continua no som
+  anterior até soltar; a próxima tecla já sai no novo.  Enquanto o anterior ainda soa, aparece *Ainda soando*.
+- **Páginas**: as setas da tela trocam de página.  Todos os sons de uma página são carregados quando ela abre, e nesse momento
+  há silêncio: 2 a 8 segundos, ou 20 a 30 quando havia outra coisa aberta no lugar do Setlist.  Troque de página entre uma
+  música e outra.
+- **Teclas e encoders**: as setas do teclado andam quadro a quadro, e **SEL** escolhe.  Passando do último quadro, a página vira.
+- Se uma página não carregar, a tela diz por quê, em vermelho, até você tocar num quadro para tentar de novo.
+- **Bancos**: toque no nome do banco ou da página para ver a lista.
+
+**Ao abrir o Setlist, ele fecha as chains que estavam abertas** e põe as dele.  O que estava aberto fica guardado, fora dos
+seus snapshots: *banco > Fechar o Setlist* traz de volta.  Os seus snapshots não são tocados.  Abrir um snapshot fecha o
+Setlist.  Os efeitos que um snapshot tiver na chain *Main* continuam ligados quando você volta ao Setlist.
+
+### Editar
+
+Toque em **Editar**.  A tela mostra *EDITANDO*, e nada fica gravado até **Salvar**; **Cancelar** desfaz tudo.
+
+- **Num quadro com som**: trocar o som, nome, volume, oitava, transposição, juntar outro som (*camada*), dividir o teclado
+  (*split*, com o ponto de divisão pelos botões ou pela última tecla tocada), mover ou trocar de lugar, tirar.
+- **Num quadro vazio**: escolha o motor, o banco e o timbre.
+- **Bancos e páginas** (embaixo, à esquerda): criar, renomear, apagar, mudar a ordem.  Apagar sempre pede confirmação.
+
+O que você muda já se ouve no teclado, menos de um segundo depois (há um corte curto nessa hora: é só no modo Editar).
+
+### Limites
+
+- **2 placas SRX por página**, porque o XV-3080 só tem dois lugares.  Na terceira, o Setlist avisa e não deixa escolher.
+- **16 timbres do XV-3080 por página** e até 15 sons de outros motores.
+- **Os efeitos do XV-3080 são um só conjunto** (MFX, chorus e reverb).  Eles acompanham o quadro escolhido, e mudam quando a
+  última nota do XV-3080 é solta.  Se você segura um som do XV-3080 e já toca outro dele, esse outro sai com os efeitos do
+  primeiro até você soltar tudo.  Numa camada ou split com dois timbres do XV-3080, valem os do primeiro.
+
+### Onde fica
+
+Os setlists estão em `/zynthian/zynthian-my-data/setlists/setlists.json`.  A cada Salvar, a versão anterior vai para a pasta
+`backup`, ao lado.  O Setlist não altera nenhum arquivo do Zynthian, e deve continuar depois de uma atualização; se sumir, rode
+o `install.sh` de novo.  Se um Zynthian futuro mudar demais, ele fica de fora e o resto abre normalmente.
+
 ## Instalar e atualizar
 
 Com o projeto em `/root/roland-xv` e as ROMs em `/zynthian/zynthian-my-data/files/roland-xv/xv3080/`, num terminal do

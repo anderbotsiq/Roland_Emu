@@ -119,12 +119,31 @@ typedef struct xp_part_key
 	uint8_t live[XP_PART_SLOTS];
 } xp_part_key_t;
 
+/* The parts made so far are kept, and one whose key comes back is found instead of made: a player goes back and forth
+ * between a few effects. */
+#ifndef XP_KEPT
+#define XP_KEPT 2048
+#endif
+#define XP_KEPT_LISTS 1024
+
+typedef struct xp_kept
+{
+	xp_part_key_t key;
+	uint32_t hash;                  /* of the key, the parity and the part's place */
+	int16_t n, parity;
+	int32_t next;                   /* in its list, -1 at the end */
+	bool wanted;                    /* since the hand last went by */
+	jit_code_t code;
+} xp_kept_t;
+
 struct xp_parts
 {
 	bool made;                      /* a program has been compiled */
 	bool stale[2], good[2];         /* a parity's code is of an older program; it is whole */
-	jit_code_t code[2][XP_PARTS];
-	xp_part_key_t key[2][XP_PARTS];
+	int32_t at[2][XP_PARTS];        /* the parts in use, -1 for none */
+	int32_t list[XP_KEPT_LISTS];
+	int32_t hand;                   /* the next to be given up */
+	xp_kept_t kept[XP_KEPT];
 };
 
 static bool has_code(const xp_t *xp)
@@ -141,11 +160,16 @@ bool xp_set_parts(xp_t *xp, bool on)
 		if (!(xp->parts = calloc(1, sizeof(*xp->parts))))
 			return false;
 		xp->parts->made = xp->frame[0] != NULL;
+		memset(xp->parts->at, 0xff, sizeof(xp->parts->at));
+		memset(xp->parts->list, 0xff, sizeof(xp->parts->list));
+		/* every page touched here, not in the audio thread */
+		for (int n = 0; n < XP_KEPT; n++)
+			xp->parts->kept[n].next = -1;
 	}
 	else
 	{
-		for (int n = 0; n < 2 * XP_PARTS; n++)
-			jit_code_free(xp->jit, &xp->parts->code[n / XP_PARTS][n % XP_PARTS]);
+		for (int n = 0; n < XP_KEPT; n++)
+			jit_code_free(xp->jit, &xp->parts->kept[n].code);
 		free(xp->parts);
 		xp->parts = NULL;
 	}
@@ -2350,6 +2374,84 @@ static void part_key(const xp_t *xp, int from, int to, xp_part_key_t *key)
 	}
 }
 
+static uint32_t part_hash(const xp_part_key_t *key, int parity, int n)
+{
+	uint64_t h = 0xcbf29ce484222325u ^ (uint64_t)(parity * XP_PARTS + n);
+	const uint8_t *p = (const uint8_t *)key;
+	size_t left = sizeof(*key);
+	for (uint64_t word; left >= sizeof(word); p += sizeof(word), left -= sizeof(word))
+	{
+		memcpy(&word, p, sizeof(word));
+		h = (h ^ word) * 0x9e3779b97f4a7c15u;
+		h ^= h >> 32;
+	}
+	for (; left; left--)
+		h = (h ^ *p++) * 0x100000001b3u;
+	return (uint32_t)(h ^ h >> 32);
+}
+
+static bool part_in_use(const struct xp_parts *p, int32_t k)
+{
+	for (int n = 0; n < 2 * XP_PARTS; n++)
+		if (p->at[n / XP_PARTS][n % XP_PARTS] == k)
+			return true;
+	return false;
+}
+
+/* a place for one more, that of one long not wanted when there is none */
+static int32_t part_place(xp_t *xp)
+{
+	struct xp_parts *p = xp->parts;
+	for (;;)
+	{
+		const int32_t k = p->hand;
+		xp_kept_t *e = &p->kept[k];
+		p->hand = (k + 1) % XP_KEPT;
+		if (!e->code.entry)
+			return k;
+		if (e->wanted || part_in_use(p, k))
+		{
+			e->wanted = false;
+			continue;
+		}
+		int32_t *link = &p->list[e->hash % XP_KEPT_LISTS];
+		while (*link != k)
+			link = &p->kept[*link].next;
+		*link = e->next;
+		jit_code_free(xp->jit, &e->code);
+		return k;
+	}
+}
+
+/* the code for a key, found or made; -1 where it cannot be */
+static int32_t part_of(xp_t *xp, const xp_part_key_t *key, int parity, int n)
+{
+	struct xp_parts *p = xp->parts;
+	const uint32_t hash = part_hash(key, parity, n);
+	int32_t *list = &p->list[hash % XP_KEPT_LISTS];
+	for (int32_t k = *list; k >= 0; k = p->kept[k].next)
+	{
+		xp_kept_t *e = &p->kept[k];
+		if (e->hash == hash && e->n == n && e->parity == parity && !memcmp(&e->key, key, sizeof(*key)))
+		{
+			e->wanted = true;
+			return k;
+		}
+	}
+	const int32_t k = part_place(xp);
+	xp_kept_t *e = &p->kept[k];
+	if (!compile_part(xp, &e->code, parity, n * XP_PART_SLOTS, key))
+		return -1;
+	memcpy(&e->key, key, sizeof(*key));
+	e->hash = hash;
+	e->n = (int16_t)n;
+	e->parity = (int16_t)parity;
+	e->wanted = false;
+	e->next = *list;
+	*list = k;
+	return k;
+}
+
 /* the frame's parity brought to the program as it stands */
 static bool parts_ready(xp_t *xp, int parity)
 {
@@ -2379,11 +2481,10 @@ static bool parts_ready(xp_t *xp, int parity)
 		key.count = xp->branching ? slot_count(xp) : 0;
 		key.entries = entries[n];
 		part_key(xp, from, to, &key);
-		jit_code_t *code = &p->code[parity][n];
-		if (code->entry && !memcmp(&key, &p->key[parity][n], sizeof(key)))
+		int32_t *at = &p->at[parity][n];
+		if (*at >= 0 && !memcmp(&key, &p->kept[*at].key, sizeof(key)))
 			continue;
-		memcpy(&p->key[parity][n], &key, sizeof(key));
-		if (!compile_part(xp, code, parity, from, &key))
+		if ((*at = part_of(xp, &key, parity, n)) < 0)
 			return p->good[parity] = false;
 	}
 	return true;
@@ -2391,16 +2492,17 @@ static bool parts_ready(xp_t *xp, int parity)
 
 static void parts_run(xp_t *xp)
 {
-	const jit_code_t *code = xp->parts->code[xp->parity];
+	const struct xp_parts *p = xp->parts;
+	const int32_t *at = p->at[xp->parity];
 	if (!xp->branching)
 	{
 		for (int n = 0; n * XP_PART_SLOTS < slot_count(xp); n++)
-			((xp_frame_fn)code[n].entry)(xp);
+			((xp_frame_fn)p->kept[at[n]].code.entry)(xp);
 		return;
 	}
 	xp->dsp.cycle = xp->dsp.land_valid = xp->dsp.strobe_a = xp->dsp.strobe_bcd = xp->dsp.position = 0;
 	for (xp->at = 0; xp->at >= 0 && xp->at < XP_DSP_SLOTS; )
-		((xp_frame_fn)code[xp->at / XP_PART_SLOTS].entry)(xp);
+		((xp_frame_fn)p->kept[at[xp->at / XP_PART_SLOTS]].code.entry)(xp);
 }
 
 static bool compile_program(xp_t *xp)

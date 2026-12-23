@@ -71,6 +71,14 @@ restart_ui() {
 	P
 }
 
+# the Setlist's screen in the Main Menu (setlist/install.sh); it says 10 where the UI must start again to have it
+setlist() {
+	local r=0
+	zynthian/setlist/install.sh "$@" || r=$?
+	[ $r = 10 ] && { changed=yes; return 0; }
+	[ $r = 0 ] || say "AVISO: o Setlist não foi instalado (erro $r); o resto segue"
+}
+
 main() {
 	local update=yes rebuild=no remove=no changed=no presets=no
 	restart=yes
@@ -94,6 +102,7 @@ main() {
 		keep
 		rm -rf "${PLUGINS:?}/$BUNDLE" "${PLUGINS:?}/$PRESETS"
 		catalogue remove
+		setlist --remove
 		systemctl restart zynthian-webconf
 		restart_ui
 		say "Removido. As ROMs e a memória do XV-3080 ficaram em $ROMS"
@@ -130,8 +139,10 @@ main() {
 
 	[ "$(cat "$PLUGINS/$PRESETS/made-of" 2>/dev/null)" = "$(names_of)" ] || presets=yes
 	if [ $presets = no ] && diff -rq "build-pgo/lv2/$BUNDLE" "$PLUGINS/$BUNDLE" > /dev/null 2>&1 && catalogue check; then
-		say "Já instalado e em dia: nada a fazer"
-		return
+		say "XV-3080 já instalado e em dia"
+		setlist
+		[ $changed = yes ] && restart_ui
+		return 0
 	fi
 	keep
 	# the UI reads the ports once, as it starts: a new library alone needs no restart, the next chain takes it
@@ -180,7 +191,8 @@ main() {
 	else
 		catalogue presets
 	fi
-	[ $changed = yes ] && restart_ui
+	setlist                       # after the list of patches, which its first bank is made of
+	if [ $changed = yes ]; then restart_ui; fi
 	say "Pronto: Roland XV-3080, em MIDI Synth > Synth"
 }
 
