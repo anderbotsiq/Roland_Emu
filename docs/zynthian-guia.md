@@ -184,6 +184,7 @@ Se depois de uma atualização do Zynthian os bancos sumirem, repita só o passo
 | o Zynthian para de ligar instrumentos novos, ou a tela fica preta ao reiniciar a interface | desligue e ligue o aparelho; já aconteceu depois da queda de um teclado Bluetooth |
 | um timbre de placa SRX fica mudo | espere a troca de placa (uns 5 s); veja na página **Expansões** se a placa está num slot |
 | o XV-3080 sumiu da lista | no webconf, *Software > Engines*, veja se ele está ligado; se não estiver lá, rode o `install.sh` de novo |
+| uma nota fica presa no Setlist | aperte e solte a mesma tecla, ou troque de página e volte: isso solta tudo.  Se o cabo do teclado sair, a nota para sozinha em 1 a 2 segundos; se isso se repetir, troque o cabo |
 | tudo toca duas oitavas acima ou abaixo | é o *Global Transpose* do Zynthian (*Admin*, parte *MIDI*), não o XV-3080; deixe em 0 |
 
 ## Zynthian Vangelis

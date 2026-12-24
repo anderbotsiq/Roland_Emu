@@ -8,7 +8,11 @@
  *
  * It is a JACK client inside the Zynthian's UI (loaded by ctypes): "in" hears every keyboard, "xv" goes to the
  * XV-3080's chain and "outros" to the other chains, both by the Zynthian's own MIDI router.  The audio thread never
- * waits: a pad comes to it by one atomic word, and it answers by others. */
+ * waits: a pad comes to it by one atomic word, and it answers by others.
+ *
+ * Some keyboards send all they play by two of their USB ports at once (the SMK-37 Pro does): the second of two such
+ * notes is dropped, or each would be struck twice.  And one whose cable goes with a key down never says that it was let
+ * go: as soon as a port leaves "in", everything is let go. */
 #include <jack/jack.h>
 #include <jack/midiport.h>
 #include <stdatomic.h>
@@ -22,6 +26,7 @@
 #define PLACES (OUTS * 16)
 #define PEDALS 4
 #define NOT_YET 0xffff /* a controller never heard */
+#define TWICE 240      /* frames: the same key, as hard and not let go between, is the same stroke by another port */
 
 typedef struct
 {
@@ -41,6 +46,8 @@ typedef struct
 	int8_t pad;
 	uint8_t count;         /* 0: not pressed */
 	uint8_t place[DESTS], note[DESTS];
+	uint8_t velocity;
+	jack_nframes_t when;
 } key_t_;
 
 static const uint8_t pedal_cc[PEDALS] = { 64, 66, 67, 69 };
@@ -71,7 +78,7 @@ static atomic_uint busy_outs;    /* bit n: output n has */
 static atomic_uint notes, lost;
 static atomic_int last_note;
 
-typedef struct { void *buffer[OUTS]; jack_nframes_t at; } where_t;
+typedef struct { void *buffer[OUTS]; jack_nframes_t at, start; } where_t;
 
 static void put(where_t *w, int place, uint8_t status, uint8_t a, uint8_t b, int count)
 {
@@ -107,8 +114,13 @@ static void release(where_t *w, key_t_ *k, uint8_t velocity)
 
 static void press(where_t *w, const pad_t *p, key_t_ *k, uint8_t note, uint8_t velocity)
 {
+	const jack_nframes_t when = w->start + w->at;
+	if (k->count && k->velocity == velocity && when - k->when < TWICE)
+		return;
 	release(w, k, 64);
 	k->pad = (int8_t)p->pad;
+	k->velocity = velocity;
+	k->when = when;
 	for (int n = 0; n < p->count; n++)
 	{
 		const dest_t *d = &p->dest[n];
@@ -260,7 +272,7 @@ static void hear(where_t *w, const pad_t *p, const uint8_t *m, size_t size, bool
 static int process(jack_nframes_t frames, void *arg)
 {
 	(void)arg;
-	where_t w = { .at = 0 };
+	where_t w = { .at = 0, .start = jack_last_frame_time(client) };
 	void *in = jack_port_get_buffer(in_port, frames);
 	for (int k = 0; k < OUTS; k++)
 	{
@@ -302,6 +314,14 @@ static int process(jack_nframes_t frames, void *arg)
 	return 0;
 }
 
+/* JACK says so also where the port that was connected is no more */
+static void connected(jack_port_id_t a, jack_port_id_t b, int yes, void *arg)
+{
+	(void)arg;
+	if (!yes && (jack_port_by_id(client, a) == in_port || jack_port_by_id(client, b) == in_port))
+		atomic_store(&hush, true);
+}
+
 int setlist_open(const char *name)
 {
 	if (client)
@@ -318,7 +338,8 @@ int setlist_open(const char *name)
 	in_port = jack_port_register(client, "in", JACK_DEFAULT_MIDI_TYPE, JackPortIsInput, 0);
 	out_port[0] = jack_port_register(client, "xv", JACK_DEFAULT_MIDI_TYPE, JackPortIsOutput, 0);
 	out_port[1] = jack_port_register(client, "outros", JACK_DEFAULT_MIDI_TYPE, JackPortIsOutput, 0);
-	if (!in_port || !out_port[0] || !out_port[1] || jack_set_process_callback(client, process, NULL) || jack_activate(client))
+	if (!in_port || !out_port[0] || !out_port[1] || jack_set_process_callback(client, process, NULL)
+	    || jack_set_port_connect_callback(client, connected, NULL) || jack_activate(client))
 	{
 		jack_client_close(client);
 		client = NULL;

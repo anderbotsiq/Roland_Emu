@@ -899,6 +899,12 @@ teclado > setlist.c (cliente JACK "Setlist") > entradas 22 e 23 do roteador do Z
   um canal por som).
 - `setlist.c` guarda onde cada tecla foi apertada e onde cada pedal (64, 66, 67, 69) foi abaixado, e é lá que os solta.  Trocar
   de quadro não manda nada a ninguém: só muda o destino da próxima tecla.
+- **Nota em dobro**: o SMK-37 Pro manda tudo igual por duas portas USB (*Private* e *Master*), com até 0,02 ms de diferença, e
+  cada tecla tocava o som duas vezes (gravado com o teclado do Anderson: 46 toques, 92 notas no FluidSynth).  `setlist.c`
+  ignora a mesma nota, com a mesma força, a menos de 5 ms da primeira e sem ter sido solta entre as duas.
+- **Teclado que sai da USB com uma tecla apertada**: o "soltar" nunca chega, e a nota ficava presa.  Quando uma porta sai da
+  entrada do Setlist, ele solta tudo, de todos os teclados.  Medido com o SMK-37 Pro desligado da USB por software: 1,2 s, que é
+  o tempo que o JACK leva para notar.  O caso apareceu no teste do Anderson: um Si preso depois de uma queda da USB.
 - Todos os timbres do XV-3080 de uma página são partes de uma Performance (até 16) numa instância só.  Os outros motores têm
   uma chain por som.  Uma página reaproveita as chains da anterior.
 - Uma parte soa como o mesmo timbre em modo Patch com nível 100, saída no próprio MFX e as três fontes de efeito (MFX, chorus,
