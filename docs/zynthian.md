@@ -956,6 +956,18 @@ Com buffer de 256 em vez de 128, antes do cache, a mesma música deu 0 e 1 falha
   misturador e a tela de ZS3 normais; o Setlist reabriu depois com os 15 sons nos níveis certos; os arquivos dos snapshots
   ficaram iguais (SHA-256).  `git status` do zynthian-ui: só `?? zyngine/ctrldev_user`.
 
+**Com o teclado do Anderson** (SMK-37 Pro, 2026-12-23), por ele, de ouvido, um passo de cada vez, todos aprovados:
+
+- acorde segurado em Rhodes Louvor, nota nova em Cordas Igreja; acorde no pedal em Piano Abertura, nota nova em Coral MS50;
+- Culto Domingo → Ensaio Coral → Culto Domingo;
+- modo Editar: som posto num quadro vazio e Cancelar (o arquivo ficou igual); outro som (sax) e Salvar, que continuou lá
+  depois de ir a Culto Domingo e voltar;
+- uma tecla segurada e o cabo tirado: a nota parou e, com o cabo de volta, o teclado tocou.
+
+Nesses testes apareceram a nota presa e a nota em dobro, corrigidas (*O caminho das notas*, acima).  Desligar o SMK-37 Pro por
+software (`authorized` do sysfs) o deixou reconhecido, mas mudo, até um `usbreset 4353:b64b`: não usar.  As poucas falhas de áudio
+registradas vieram quase todas com uma página carregando, quando já há silêncio.
+
 **d) Página cheia, com troca de quadro**, biblioteca final (PGO), depois de carregar.  "Culto": acorde de três notas e baixo, melodia
 por cima, pedal, uma troca a cada 8 s.  "Pesado": acordes de 8 notas e mais 6, uma troca a cada 1,7 s.
 
